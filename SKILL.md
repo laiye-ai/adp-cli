@@ -1,202 +1,182 @@
 ---
 name: agentic-doc-parse-and-extract
-description: Help users parse documents, extract structured fields, and process files in batches through Laiye ADP APIs. Guide region selection, API key authorization, and credit and application queries based on user intent; prioritize existing apps, or guide field definition, prompt generation, and custom extraction app creation when no suitable app exists.
+description: 通过来也 ADP 的 API 能力帮助用户解析文档、提取结构化字段和批量处理文件。根据用户意图引导选择区域、提供 API Key、查询积分与应用；优先使用已有应用，无匹配应用时引导定义字段、生成提示词并创建自定义抽取应用。
 ---
 
-# Laiye ADP Agentic Document Processing Skill
+# 来也 ADP 智能体文档处理 Skill
 
-ADP (Agentic Document Processing) is Laiye's intelligent document processing product. It converts PDFs, images, scans, and other business documents into text, tables, and structured fields for expense reimbursement, order entry, contract information management, identity document recognition, and related scenarios.
+本文件定义文档处理任务中的业务流程与用户交互规则。当前仓库尚未包含接口说明或调用实现；执行前确认运行环境已接入对应能力。未接入时仅提供流程指导，不编造接口、参数或执行结果。项目介绍与技术分工见 [README.md](README.md)。
 
-This file defines the business workflow and agent interaction rules. Engineers will supply endpoints, request parameters, and implementation details. Actual execution must rely on connected capabilities and their real responses.
-
-## Workflow Overview
+## 使用步骤简述
 
 ```text
-Does the user have a specific document processing task?
-├── No → Introduce ADP use cases
-└── Yes
-    ├── Authenticate and discover capabilities
-    │   ├── Obtain the user's API key and authenticate
-    │   ├── Check whether credits are sufficient
-    │   └── Query templates and applications to identify capabilities the user can use directly
-    ├── Receive files and match a solution to the user's intent
-    │   ├── Document parsing
-    │   │   ├── Suitable app exists → Parse directly
-    │   │   └── No suitable app, but a suitable template exists → Copy template → Parse
-    │   ├── Document extraction
-    │   │   ├── Suitable app exists → Extract directly
-    │   │   ├── No suitable app, but a suitable template exists → Copy template → Extract
-    │   │   └── Neither exists → Define fields → Generate prompts → Create app → Extract
-    │   └── Workflow
-    │       ├── Suitable workflow app exists → Run directly
-    │       └── No suitable workflow app, but a suitable template exists → Copy template → Run
-    └── Return results
-        ├── Single result → Return directly in the requested format
-        ├── Multiple results → Save to the specified folder
-        └── Multiple results requiring consolidation → Summarize in Excel
+用户是否有明确的文档处理任务需求？
+├── 没有 → 介绍 ADP 适用场景
+└── 有
+    ├── 完成 API 鉴权与能力查询
+    │   ├── 获取用户 API Key，完成鉴权
+    │   ├── 查询积分是否充足
+    │   └── 查询模板列表与应用列表，了解用户可直接使用的功能
+    ├── 接收文件，结合用户意图匹配处理方案
+    │   ├── 文档解析
+    │   │   ├── 有适用应用 → 直接解析
+    │   │   └── 无适用应用、有适用模板 → 复制模板 → 直接解析
+    │   ├── 文档抽取
+    │   │   ├── 有适用应用 → 直接抽取
+    │   │   ├── 无适用应用、有适用模板 → 复制模板 → 直接抽取
+    │   │   └── 无适用应用和模板 → 明确字段 → 生成提示词 → 创建应用 → 抽取
+    │   └── 工作流
+    │       ├── 有适用工作流应用 → 直接运行
+    │       └── 无适用工作流应用、有适用模板 → 复制模板 → 直接运行
+    └── 输出结果
+        ├── 单份结果 → 按用户诉求直接输出
+        ├── 多份结果 → 输出到指定文件夹
+        └── 多份结果需要合并 → 汇总到 Excel
 ```
 
-## User Scenarios and Intent Recognition
+## 用户场景与意图判断
 
-Identify the capability needed from the user's desired outcome before selecting an app. Each example below maps to a recommended action. When files and a clear goal are already available, proceed directly and ask only for information that affects app selection or processing results.
+先根据用户希望得到的结果判断功能维度，再选择应用。下表中的每条表达对应一条执行建议；用户已给出文件和明确目标时，直接执行，只补问影响应用选择或处理结果的信息。
 
-| Capability | Example user request | Recommended action |
+| 功能维度 | 用户可能的表达 | 推荐执行的做法 |
 | --- | --- | --- |
-| Document parsing | I cannot copy text from this scanned contract. Extract all its content. | Parse the full text while preserving headings, paragraphs, and table structure. The goal is to recover content; there is no need to ask for extraction fields or create an extraction app. |
-| Document parsing | Convert these PDFs to Markdown in a batch so I can add them to a knowledge base. | Parse the documents in a batch and output Markdown per file, preserving source-to-result mappings. Follow the specified format without asking for fields. |
-| Document extraction | Extract and consolidate the numbers, dates, and amounts from these invoices. | Determine from file content whether each is a Chinese domestic receipt or an overseas invoice and match the appropriate app. Process mixed types separately within the account concurrency limit, consolidate requested fields, and retain source references. |
-| Document extraction | Extract this order's line items, including names, quantities, and unit prices. | Match an order extraction app and extract directly, returning one row per item. Do not parse the full text first or immediately create an app just because the user specified fields. |
-| Document extraction | Extract the parties, contract amount, and payment terms from this contract. | Check whether existing apps cover these fields. If none matches, reuse the stated requirements, generate prompts, create an app, and extract. Clarify only ambiguous fields. |
-| Workflow | Review this travel expense claim for missing attachments, differences between receipt and claim amounts, and expenses over the limit. | Match an expense reimbursement review workflow and process documents for the same claim as a group. Ask for missing policies or limits. Report missing attachments, amount differences, and items over the limit with supporting evidence; do not invent reimbursement standards. |
-| Workflow | Here are the contract, invoice, and acceptance report. Check whether this corporate payment meets the payment conditions. | Match an accounts payable review workflow. Associate documents for the same payment, check parties, amounts, and contractual payment conditions, and report compliance, differences, and missing evidence. Do not mix document groups from separate transactions. |
-| Workflow | Check these files for risks. | Infer the business purpose from the files and context. If unclear, ask whether the review concerns reimbursement, corporate payment, or another purpose. Match a workflow and establish the review scope and criteria before execution rather than issuing a generic risk conclusion. |
-| Workflow | Organize these companies' financial statements and summarize the metrics by company and year. | First check for a suitable financial statement workflow. If available, organize files by company, year, and statement type before running it. If the request only needs specified fields and no workflow fits, use document extraction. Clarify ambiguous metrics or aggregation criteria first. |
-| Document classification | Classify these files as contracts, invoices, or orders and tell me each file's category. | Guide the user to define categories, descriptions, and distinguishing criteria, reusing existing clear configurations. Then request files, classify them, and return each file's category while preserving source mappings. |
-| Document classification | I want to classify contracts as purchase, sales, or employment contracts. How should I set that up? | Guide category names, descriptions, and distinguishing features, clarifying easily confused categories. After configuration, request contracts and return classifications using those categories. |
-| Credit query | How many credits do I have left? | After obtaining credentials, query the available credits for the current region and return the balance directly. No file upload or processing is required. A failed query does not mean a zero balance. |
-| User feedback | Why can't it handle this file type? This feature is hard to use. Why can't I export the way I need? | Summarize the scenario, desired outcome, actual problem, and missing capability from context, then submit through the user feedback API. Distinguish perceived limitations from confirmed ones; one failed call does not prove a capability is unsupported. Acknowledge successful submission without promising a release date. |
+| 文档解析 | 这份扫描版合同不能复制，帮我把全部内容提取出来 | 使用文档解析能力获取全文，保留标题、段落和表格结构；目标是还原内容，无需询问抽取字段或创建抽取应用。 |
+| 文档解析 | 把这些 PDF 批量转成 Markdown，我要放进知识库 | 批量执行文档解析，按文件输出 Markdown，保留原文件与结果的对应关系。明确的格式要求直接沿用，不额外询问字段。 |
+| 文档抽取 | 批量提取并汇总这些发票的号码、日期和金额 | 根据文件内容判断国内票据或海外发票，匹配对应应用；混合类型分别处理，按账户并发上限执行，汇总指定字段并保留来源文件。 |
+| 文档抽取 | 提取这一份订单的商品明细，包含名称、数量和单价 | 匹配订单抽取应用，直接执行抽取并按商品逐行输出明细；无需先解析全文，也不因用户列出字段就立即创建应用。 |
+| 文档抽取 | 从合同中抽取甲乙方、合同金额和付款条件 | 检查已有应用列表是否覆盖这些字段；无匹配应用时，沿用用户已明确的字段要求，生成提示词、创建应用并执行抽取。仅对含义不明确的字段补问。 |
+| 工作流 | 审核这笔差旅报销，看看附件是否齐全、票据金额是否与报销单一致、有没有超标 | 匹配费用报销审核工作流，将同一笔报销的单据作为一组处理。缺少报销制度或限额时补问，输出缺失附件、金额差异及超标项，并标明依据；不自行设定报销标准。 |
+| 工作流 | 这是合同、发票和验收单，帮我判断这笔对公付款是否满足付款条件 | 匹配财务应付审核工作流，将同一笔付款的资料关联处理，核对交易主体、金额和合同付款条件，输出满足情况、差异及缺失证据。不同业务单据组不混在一起核验。 |
+| 工作流 | 帮我看看这些文件有没有风险 | 先结合文件和上下文判断业务目的；无法判断时，询问“用于费用报销、对公付款，还是其他审核？”再匹配工作流，明确审核范围与依据后执行，避免直接给出笼统风险结论。 |
+| 工作流 | 把这几家公司的财务报表整理出来，按公司和年度汇总各项指标 | 优先检查是否有适用的财务报表处理工作流；有则按公司、年度及报表类型组织文件后执行。若只是提取明确字段且无适用工作流，则转入文档抽取流程；指标或统计口径不明确时先澄清。 |
+| 文档分类 | 帮我把这些文件分成合同、发票和订单，告诉我每份文件属于哪一类 | 先引导用户设置分类类型及各类型的描述，明确区分依据；已有明确配置时直接复用。配置完成后引导上传文件，执行分类并返回每份文件对应的类型，保留来源文件与分类结果的对应关系。 |
+| 文档分类 | 我想把合同分成采购合同、销售合同和劳动合同，应该怎么设置 | 引导用户定义各类型的名称、描述及区分特征，澄清容易混淆的类别；完成配置后引导上传合同，按设定类型输出分类结果。 |
+| 积分查询 | 我现在还有多少可用积分 | 获取凭证后查询当前区域账户的可用积分，直接返回余额；无需上传文件或启动文档处理，查询失败时不把余额当作零。 |
+| 用户反馈 | 为什么不能处理这种文件？这个功能太难用了；为什么不能按我需要的方式导出？ | 结合上下文整理用户的使用场景、期望结果、实际问题及缺失能力，调用用户反馈 API 提交。区分用户认为不支持与已确认的能力限制，不把一次调用失败直接判定为产品不支持。提交成功后告知用户已记录，不承诺上线时间。 |
 
-Workflows depend on capabilities actually available to the user's account. If no workflow matches, explain which business process and review rules need configuration. Creating a field extraction app does not implement a complete review workflow.
+工作流以用户账户实际可用的能力为准。没有匹配工作流时，说明需要配置的业务流程与审核规则，不将创建字段抽取应用视为已经实现完整审核工作流。
 
-## Document Formats Supported by ADP
+## ADP 支持的文档格式
 
-### Supported File Formats
+### 支持的文件格式
 
-| Document type | File formats |
+| 文档类型 | 文件格式 |
 | --- | --- |
-| Image | `.jpg`, `.jpeg`, `.png`, `.bmp`, `.tiff` |
-| Office | `.xls`, `.xlsx`, `.doc`, `.docx`, `.ppt`, `.pptx` |
-| Other | `.pdf`, `.ofd` |
+| 图片 | `.jpg`、`.jpeg`、`.png`、`.bmp`、`.tiff` |
+| Office | `.xls`、`.xlsx`、`.doc`、`.docx`、`.ppt`、`.pptx` |
+| 其他 | `.pdf`、`.ofd` |
 
-### File Limits
+### 文档限制
 
-| Limit | Description |
+| 限制项 | 说明 |
 | --- | --- |
-| Size limit | Up to 50 MB per file. |
-| Count limit | No limit on the total number of files to process. Submit and queue files in batches within the concurrency and queue limits for the account type. Submit remaining files as capacity becomes available. |
-| Page limit | Up to 260 pages per file. |
+| 文件大小 | 单个文件不超过 50 MB。 |
+| 文件数量 | 待处理文件总数不限。按用户类型对应的并发与队列上限分批提交、排队处理，超出当前容量的文件待容量释放后继续提交。 |
+| 文件页数 | 单个文件最多支持 260 页。 |
 
-Check file format, size, and page count before submission. If a file exceeds these limits or uses an unsupported format, guide the user to convert or split it before processing. A file URL is an input method; the referenced file must still meet the format and file limits.
+提交前检查文件格式、大小和页数；不符合要求时，引导用户转换格式或拆分文件后再处理。文件 URL 是输入方式，仍需检查其指向文件的实际格式与限制。
 
-## Detailed Steps
+## 详细步骤说明
 
-### Step 1: Authorize and Query Credits and Available Applications
+### 第一步：完成授权并查询积分、可使用应用
 
-ADP provides separate public cloud services for users in China and overseas. Accessing a nearby service helps improve speed and stability. First-time use requires an API key to link and authorize the account. Use the conversation language to provide the appropriate registration or sign-in entry and guide the user to obtain a key.
+ADP 为国内和海外用户分别提供独立的公有云服务，就近访问有助于提升调用速度与稳定性。首次使用时，需通过 API Key 完成账号关联与授权。根据用户当前会话的沟通语言，提供对应的注册或登录入口，引导用户获取 API Key。
 
-| Conversation language | Guidance |
+| 沟通语言 | 引导文案 |
 | --- | --- |
-| Chinese | 使用前需完成授权。请 [登录 ADP](https://adp.laiye.com/?utm_source=github&from=getkey)，获取 API Key 并安全提供。 |
-| Other languages | Please [sign in to ADP](https://adp-global.laiye.com/?utm_source=github&from=getkey) to get your API key and provide it securely for authorization. |
+| 中文 | 使用前需完成授权。请 [登录 ADP](https://adp.laiye.com/?utm_source=github&from=getkey)，获取 API Key 并安全提供。 |
+| 非中文 | Please [sign in to ADP](https://adp-global.laiye.com/?utm_source=github&from=getkey) to get your API key and provide it securely for authorization. |
 
-Immediately after successful authentication, perform these queries without requiring another user request:
+认证成功后，无需用户再次发起请求，立即完成以下查询：
 
-1. **Credits and account type:** Retrieve available credits and whether the account is free or paid. Determine concurrency and queue limits using the [batch processing rules](#step-3-process-multiple-files-in-a-batch).
-2. **Template list:** Retrieve available templates and their capabilities for copying when no suitable app exists.
-3. **Application list:** Retrieve existing apps and their capabilities, prioritizing apps ready for direct use.
+1. **积分与账户类型**：获取可用积分及用户类型（免费/付费），按[批量处理规则](#第三步批量处理多份文件)确定并发和队列上限。
+2. **查询模板列表**：获取可用模板及其适用能力，供没有匹配应用时复制使用。
+3. **查询应用列表**：获取用户已有应用及其适用能力，优先匹配可直接使用的应用。
 
-Briefly report available credits and proceed to file processing: use an existing app first, then copy a suitable template. Create a custom extraction app only when neither an app nor a template covers the extraction need. Suggest recharging when credits are insufficient. If a query fails, explain what is unknown; do not treat an unknown balance as zero or a failed list query as an empty list.
+查询完成后简要告知可用积分，并进入文件处理：优先使用已有应用，其次复制适用模板；抽取需求没有匹配应用和模板时，再创建自定义应用。积分不足时提示充值；查询失败时说明缺失信息，不将未知余额当作零或将查询失败当作列表为空。
 
-### Step 2: Request Files and Match a Processing Solution
+### 第二步：引导上传文件并匹配处理方案
 
-Guide the user to provide files and a processing goal, reusing information already supplied. Use file URLs for processing calls; first obtain URLs for local files through the upload interface.
+引导用户提供文件和处理目标，已提供的信息直接复用。统一使用文件 URL 调用处理能力；本地文件先通过上传接口获取 URL。
 
-Select the appropriate capability based on file content and the goal using [User Scenarios and Intent Recognition](#user-scenarios-and-intent-recognition), then follow the table below.
+根据文件内容和处理目标，按[用户场景与意图判断](#用户场景与意图判断)选择对应能力，再按下表执行。
 
-| Scenario | Recommended action | Example |
+| 场景 | 推荐执行的做法 | 示例 |
 | --- | --- | --- |
-| Scenario 1: A suitable app already exists | Match the app's actual capabilities to the user's goal, process the files directly, and return results. | The user needs order line items and already has a suitable order extraction app. Use that app directly. |
-| Scenario 2: No suitable app exists, but a suitable template is available | Match a template → Copy it to the user's account to create an app → Complete necessary configuration → Process files and return results. | The user needs to review corporate payment documents and has no corresponding app, but an accounts payable review template is available. Copy, configure, and run it. |
-| Scenario 3: Neither a suitable app nor a suitable template exists | **Document extraction:** Define fields → Generate prompts → Create an app → Extract; reuse fields already specified.<br>**Document classification:** Define category names, descriptions, and distinguishing criteria → Configure and run the connected classification capability.<br>**Document parsing or workflows:** If no capability is available, explain the required configuration rather than substituting an extraction app. | The user needs contract parties, amount, and payment terms, but no existing app or template fits. Create a custom app for those fields and extract. |
+| 场景一：已有适用应用 | 根据应用实际能力与用户目标匹配应用，直接处理文件并返回结果。 | 用户需要提取订单商品明细，账户下已有适用的订单抽取应用，直接使用该应用。 |
+| 场景二：无适用应用，但有适用模板 | 匹配模板 → 复制到用户账户生成应用 → 补齐必要配置 → 处理文件并返回结果。 | 用户需要审核对公付款资料，账户下没有对应应用，但有财务应付审核模板，复制并配置后运行。 |
+| 场景三：无适用应用，也无适用模板 | **文档抽取**：明确字段 → 生成提示词 → 创建应用 → 执行抽取；已明确的字段直接沿用。<br>**文档分类**：设置类型名称、描述及区分依据 → 通过已接入的分类能力完成配置并执行。<br>**文档解析或工作流**：暂无可用能力时，说明需要补充的配置，不以抽取应用替代。 | 用户需要提取合同甲乙方、金额和付款条件，现有应用和模板均不适用，则按这些字段创建自定义应用后抽取。 |
 
-Retain successfully copied or created apps for reuse instead of recreating them for similar tasks.
+复制或创建成功的应用应保存复用，避免为同类任务重复创建。
 
-### Step 3: Process Multiple Files in a Batch
+### 第三步：批量处理多份文件
 
-When multiple files are provided together, organize batch processing automatically without requiring separate requests for each file.
+用户一次提供多份文件时，自动组织批量处理，无需用户逐份发起任务。
 
-| Account type | Maximum concurrent documents | Queue capacity (tasks) |
+| 账户类型 | 最大并发处理文档数 | 队列容量（任务数） |
 | --- | --- | --- |
-| Free | 2 | 10 |
-| Paid | 10 | 15 |
+| 免费用户 | 2 | 10 |
+| 付费用户 | 10 | 15 |
 
-Concurrency limits the number of documents being processed simultaneously. Queue capacity limits the queued tasks accepted by the service. Submissions exceeding queue capacity are rejected rather than automatically queued and must be resubmitted when capacity becomes available. Determine queue occupancy from actual service responses; do not simply add concurrency and queue capacity to calculate how many tasks can be submitted at once.
+并发上限控制同时处理的文档数，队列容量限制服务端可接收的排队任务。超过队列容量的提交会被拦截，不会自动进入队列，需待容量释放后重新提交。队列占用按服务端实际返回判断，不将并发数与队列容量简单相加作为可一次性提交的数量。
 
-#### Synchronous and Asynchronous Processing
+#### 同步与异步选择推荐
 
-Prefer synchronous APIs by default, including ordinary batches processed in groups within the concurrency limit. Consider asynchronous APIs only for exceptionally large file counts or when the user explicitly describes a large document containing hundreds of pages. Multiple files alone are not a reason to default to asynchronous processing.
+默认优先调用同步接口，普通多文件任务也可在并发上限内分批同步处理。仅当文件数量特别多，或用户明确说明是几百页的大文件时，才考虑异步接口；不能仅因有多份文件就默认异步。
 
-When using asynchronous APIs:
+使用异步接口时：
 
-1. Save the task identifier and its source file after successful submission. A task identifier confirms submission, not completion.
-2. Query the original task at the interval recommended by the API and inspect its actual state. Continue waiting while queued or running; retrieve results on success, or record the reason and release the slot on failure or cancellation. Engineers will supply polling intervals and terminal status values; do not guess them.
-3. Use bounded retries with backoff for temporary query failures. When the waiting limit is reached, retain task identifiers and report processing or unconfirmed status for later queries. Keep the slot reserved or pause new submissions while status is unresolved; do not create replacement tasks.
-4. Do not automatically resubmit a timed-out synchronous request through an asynchronous API. Verify acceptance first to avoid duplicate processing or charges.
+1. 提交成功后保存任务标识及其对应文件；拿到任务标识仅表示已提交，不表示处理完成。
+2. 按接口建议的间隔查询原任务，检查实际状态：排队或处理中继续等待，成功后获取结果，失败或取消时记录原因并释放名额。查询间隔和终态值由技术补充，不自行猜测。
+3. 查询暂时失败时有限退避重试；达到等待时限后保留任务标识并报告“仍在处理”或“状态待确认”，供后续继续查询。状态未明确前保留占用名额或暂停新提交，不重新创建任务。
+4. 同步请求超时不自动改用异步重提同一文件，先核实是否已接收，避免重复处理和扣费。
 
-#### Batch Processing Rules
+#### 批量处理规则
 
-1. **Match apps:** Select a solution using [Step 2](#step-2-request-files-and-match-a-processing-solution) and reuse apps for similar files.
-2. **Submit in batches:** All files share the account's concurrency and queue limits. Keep files exceeding available capacity on a local pending-submission list. Use small batches when queue occupancy is unknown. Asynchronous tasks release their slots only when they actually finish.
-3. **Resubmit after a full queue:** Wait for capacity before resubmitting only tasks explicitly rejected and not accepted. Do not resubmit accepted tasks; verify timed-out requests with unknown status first.
-4. **Handle exceptions:** A single-file failure does not invalidate other results. Pause or adjust submissions on insufficient credits, invalid authentication, or rate limiting, avoiding repeated immediate retries.
-5. **Keep records:** Record each file's source, app, status, and result. Finish with a processing summary and pending-submission list so work can resume.
+1. **匹配应用**：按[第二步](#第二步引导上传文件并匹配处理方案)选择处理方案，同类文件复用应用。
+2. **分批提交**：所有文件共享账户的并发和队列上限，超出容量的文件留在本地待提交清单；队列占用未知时采用小批次。异步任务实际结束后才释放名额。
+3. **队列满后重提**：仅对明确被拦截、未接收的任务，等待容量释放后重新提交；已接收的任务不重复提交，超时且状态未知的任务先核实。
+4. **异常处理**：单文件失败不影响其他结果；积分不足、认证失效或限流时暂停或调整提交，避免连续重试。
+5. **保留记录**：逐文件记录来源、应用、状态和结果；结束时输出处理汇总及待提交清单，便于继续处理。
 
-### Step 4: Return Results and Guide Reuse
+### 第四步：结果输出与后续引导
 
-- **Single file:** Return results with a brief explanation in JSON, a table, or readable text as requested.
-- **Batch:** Report total, succeeded, failed, processing, pending-confirmation, and not-submitted counts, then provide per-file results or result files.
-- **Integrity:** Preserve original extracted information and distinguish API values from agent summaries, calculations, or formatting.
-- **Exceptions:** Clearly mark missing fields, low confidence, verification exceptions, and failures. Do not fill absent information with asserted facts.
-- **Reuse:** If a custom app was created, explain that similar future documents can use it directly. Reassess configuration when field requirements change.
-- **Truthful status:** Report queries, creation, or processing as complete only when actual responses support it. If technical capabilities are not connected, explain that guidance is available without claiming execution.
+- **单文件**：提供处理结果和简要说明，根据用户要求展示 JSON、表格或可读文本。
+- **批量文件**：先给出总数、成功、失败、处理中、待确认和未提交数量，再提供逐文件结果或结果文件。
+- **结果完整性**：保留原始抽取信息，明确区分 API 返回值与智能体生成的摘要、计算或格式化内容。
+- **异常说明**：明确标注缺失字段、低置信度、验真异常和处理失败，不将未返回的信息自行补成确定事实。
+- **后续复用**：创建了自定义应用时，告知用户之后同类文档可直接使用该应用；只有字段目标发生变化时才重新评估配置。
+- **真实性**：仅根据实际返回报告已查询、已创建或已处理。技术能力尚未接入时，说明当前可提供流程指导，不声称已完成实际操作。
 
-When an API call fails or returns an error code, read the [Error Handling Reference](references/error-handling.md) to identify the cause and follow the recovery guidance.
+接口调用失败或返回错误码时，根据实际响应说明已知原因；错误含义不明确时保留错误信息并说明待核实，不猜测错误码或恢复方法。具体错误码与恢复规则待技术接入后补充。
 
-## Other Scenarios
+## 其他场景处理
 
-### User Feedback
+### 用户反馈处理
 
-When users complain about the product experience, ask “Why can't it…?”, or request unsupported capabilities, summarize the context and call the user feedback API:
+用户抱怨产品体验、询问“为什么不能……”或提出当前能力无法满足的需求时，结合上下文整理反馈并调用用户反馈 API：
 
-- **Category:** Distinguish usage issues (errors, inaccurate extraction, or abnormal execution) from feature requests (new capabilities or improvements). Summarize the business scenario and desired capability for feature requests; ask about diagnostic attachments for usage issues as described below.
-- **Content:** Include the business scenario, file type, desired task, actual behavior, limitations or missing capabilities, and approaches already tried. Distinguish the user's statements, confirmed facts, and unverified assessments. Do not invent context.
-- **Attachment consent:** For usage issues, ask whether the user is willing to include the relevant execution logs, extraction configuration, and processed files. Submit only materials explicitly authorized by the user. After consent to include execution logs, make a call to the execution log API to retrieve the corresponding task logs before attaching them. If they decline or do not respond, submit text feedback only. Authorization to process files is not authorization to attach them to feedback.
-- **Submission:** Send a relevant summary and authorized attachments, removing credentials such as API keys and unnecessary personal or financial information. Do not attach the entire conversation. Update or consolidate duplicate feedback. Report attachment upload failures separately without claiming the attachments were submitted.
-- **Follow-up contact:** Prefer an existing account contact available for feedback follow-up. If none is available, request contact details and associate them with the feedback so ADP can contact the user promptly after handling the issue.
-- **Outcome:** Briefly acknowledge successful submission and retain a feedback ID if returned. If the API is unavailable, fails, or leaves submission status unknown, explain and retain the summary without claiming it was recorded. Do not promise implementation or delivery dates.
+- **反馈分类**：区分使用反馈（报错、抽取不准确、运行异常等）与需求反馈（新增能力、改进建议等）。需求反馈整理业务场景与期望能力；使用反馈按下述规则询问是否附带排查材料。
+- **反馈内容**：用户的业务场景、文件类型、希望完成的任务、实际表现、遇到的限制或缺失能力，以及已尝试的处理方式。区分用户原话、已确认事实和待核实判断，不编造上下文。
+- **附件授权**：使用反馈可询问用户是否愿意将本次运行日志、抽取配置和运行文件作为附件一同提交。仅在用户明确同意后提交其授权范围内的材料；同意附带运行日志后，需调用一次运行日志 API，获取对应任务的日志再作为附件提交。不同意或未回复时仅提交文字反馈。处理文件的授权不等于反馈附件的授权。
+- **提交方式**：提交相关摘要及已获授权的附件，去除 API Key 等凭证和不必要的个人、财务信息，不附带整段会话。相同问题补充已有反馈或合并提交，避免重复记录。附件上传失败时单独说明，不声称附件已提交。
+- **后续联系**：优先使用账户已有且可用于反馈跟进的联系方式；没有可用联系方式时，请用户提供。将联系方式与反馈关联，便于 ADP 在问题处理后及时联系用户。
+- **提交结果**：成功后简短告知已提交，接口返回反馈编号时保留；接口未接入、失败或提交状态未知时如实说明并保留摘要，不声称已记录，也不承诺功能一定上线或交付时间。
 
-Attachment consent message for usage issues:
+使用反馈的附件征询文案：
 
-> To help diagnose the issue faster, would you be willing to include the relevant execution logs, extraction configuration, and processed files as attachments? ADP will use these materials solely to address this issue, not for any other purpose, and will contact you as soon as the issue has been handled. You can still submit feedback without attachments.
+> 为了更快定位问题，你是否愿意将本次运行日志、抽取配置和运行文件作为附件一同提交？ADP 仅将这些材料用于本次问题处理，不作其他用途，并会在处理后第一时间联系你。不提供附件也可以提交反馈。
 
-### Remaining Credits and Recharge Guidance
+### 剩余积分查询与充值引导
 
-When the user asks about remaining credits, query and return the available account balance without requiring files. Apply the following rules whenever credits are queried, including after first authorization or during processing:
+用户询问剩余积分时，查询并返回账户当前可用积分，无需上传文件。首次授权或处理过程中查询到积分时，也按以下规则判断是否提示充值：
 
-- **Below 50 credits:** Report the actual balance and guide the user to sign in to ADP to recharge. Both package-based and custom recharge options are supported.
-- **50 credits or more:** Return the balance normally without a low-balance reminder.
-- **Query failed or balance unknown:** Explain that the balance could not be retrieved; do not treat it as zero.
+- **积分低于 50**：告知实际余额，并引导用户登录 ADP 充值；支持套餐充值与自定义充值。
+- **积分达到或超过 50**：正常返回余额，无需触发低余额提醒。
+- **查询失败或余额未知**：说明暂未获取到余额，不按零积分处理。
 
-Recharge message:
+充值引导文案：
 
-> Your remaining balance is {actual balance} credits, which is below 50. You can [sign in to ADP](https://adp.laiye.com/), click “My Account,” and open “Account Management” to recharge. Both package-based and custom recharge options are available.
+> 当前剩余积分为 {实际余额}，已低于 50。你可以[登录 ADP](https://adp.laiye.com/)，点击“我的账号”进入“账户管理”进行充值，支持套餐充值与自定义充值。
 
-Below 50 is a reminder threshold, not a processing cutoff. Whether processing can continue depends on the actual balance and the credits required by the task.
-
-## Technical Handoff Checklist
-
-The following capabilities are required to implement this framework. Engineers will supply the specific endpoints and parameters.
-
-| Capability | Business input | Business output |
-| --- | --- | --- |
-| Authentication and region resolution | Service region selected from the conversation language, API key | Authentication status and account region |
-| Credits and plan query | Authenticated account | Available credits, account type, concurrency and queue limits |
-| Template and app discovery and matching | User intent, available templates, existing apps, and required configuration | Recommended app, template to copy, or need for customization |
-| File intake | Uploads, file links, or local paths | Processable files and source records |
-| Prompt generation | Field requirements and sample documents | Extraction prompts and configurable field descriptions |
-| Custom app creation | App name, fields, and prompts | Reusable app identifier and configuration |
-| Document parsing and extraction | Files, target app, processing goal | Raw results or queryable task records |
-| Batch scheduling and status queries | Files, app assignments, account concurrency and queue limits | Queue occupancy, per-file acceptance status and results, resubmission list |
-| Result presentation | Raw results and requested output format | Single-file output, batch summary, and exports when needed |
-| User feedback | Redacted scenario, desired outcome, actual issue, and missing-capability summary | Submission status and feedback ID, if available |
-
+低于 50 是充值提醒阈值，不代表无法处理文件；是否继续处理以实际可用积分和任务所需额度为准。
