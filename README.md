@@ -37,7 +37,6 @@
 ## 🚀 快速开始
 
 ### 📁 文件夹结构
-
 ```text
 adp-cli-python/
 ├── README.md                 # 产品介绍、适用场景与使用指南
@@ -70,4 +69,4 @@ AI 助手将按照 Skill 的流程，引导完成授权、查询可用应用、�
 - 🔌 **API 接入文档**：[Open API 使用指南](https://laiye-tech.feishu.cn/wiki/PO9Jw4cH3iV2ThkMPW2c539pnkc)
 - ✉️ **联系邮箱**：[global_product@laiye.com](mailto:global_product@laiye.com)
 - 🌐 **公司官网**：[来也科技](https://laiye.com/)
-- 🚀 **产品入口**：[国内版 ADP](https://adp.laiye.com/) · [海外版 ADP](https://adp-global.laiye.com/)
+- 🚀 **产品入口**：[国内版 ADP](https://adp.laiye.com/?utm_source=github) · [海外版 ADP](https://adp-global.laiye.com/?utm_source=github)
