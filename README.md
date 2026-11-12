@@ -68,3 +68,5 @@ AI 助手将按照 Skill 的流程，引导完成授权、查询积分、按场�
 - ✉️ **联系邮箱**：[global_product@laiye.com](mailto:global_product@laiye.com)
 - 🌐 **公司官网**：[来也科技](https://laiye.com/)
 - 🚀 **产品入口**：[国内版 ADP](https://adp.laiye.com/?utm_source=github) · [海外版 ADP](https://adp-global.laiye.com/?utm_source=github)
+
+<p align="center">© 2026 来也科技Laiye.com 版权所有</p>
