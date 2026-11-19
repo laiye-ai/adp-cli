@@ -1,0 +1,23 @@
+{
+  "name": "@laiye-adp/agentic-doc-parse-and-extract-cli",
+  "version": "2.0.0-beta.1",
+  "description": "ADP command-line tools for document processing and workflows",
+  "bin": {
+    "adp": "bin/adp.cjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "bin/",
+    "adp_cli/*.py",
+    "skills/adp-cli/"
+  ],
+  "scripts": {
+    "test": "node bin/adp.cjs --help && python -m unittest discover -s tests"
+  },
+  "publishConfig": {
+    "tag": "beta",
+    "access": "public"
+  }
+}
