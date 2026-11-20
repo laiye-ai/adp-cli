@@ -7,7 +7,7 @@
 
 借助本 Skill，你可以通过自然语言让 AI 助手使用 ADP CLI 完成文档解析、信息抽取和批量整理。只需提供文件并说明需求，例如“提取这些发票的号码、日期和金额，汇总成表格”。
 
-本仓库同时维护 CLI 程序、智能体入口 `SKILL.md` 和 CLI 内置使用指南。下载完整仓库时，可直接安装其中的配套 CLI；仅分发 Skill 时，CLI 通过正式 npm 包单独安装。Skill 可以添加到支持终端执行和文件读取的智能体平台。具体命令、预制应用、区域差异和处理限制随 CLI 安装，由 `adp skills` 返回的内置指南维护。下文介绍 ADP 平台的业务场景；平台界面中的配置、人机协同等能力不表示 CLI 均已开放。
+本仓库同时维护 CLI 程序、智能体入口 `SKILL.md` 和 CLI 内置使用指南，但 CLI 与外层 Skill 独立分发、独立安装。CLI 通过正式 npm 包安装；Skill 可以单独添加到支持终端执行和文件读取的智能体平台，不需要携带 CLI 程序。具体命令、预制应用、区域差异和处理限制随 CLI 安装，由 `adp skills` 返回的内置指南维护。下文介绍 ADP 平台的业务场景；平台界面中的配置、人机协同等能力不表示 CLI 均已开放。
 
 ## 🗂️ 使用场景与适合人群
 
@@ -53,30 +53,7 @@ adp-cli-python-skill/
 
 ### 第一步：安装 CLI
 
-#### 已下载完整仓库：安装仓库配套版本
-
-本仓库版本需要 **Node.js 20+、npm 和 Python 3.10+**，Python 无需额外安装第三方依赖。先检查 Node.js 和 npm：
-
-```sh
-node --version
-npm --version
-```
-
-Windows 可用 `py -3 --version` 或 `python --version` 检查 Python；macOS / Linux 使用 `python3 --version`。
-
-下载或解压完整仓库后，在终端进入包含 `package.json`、`bin/adp.cjs`、`adp_cli/` 和 `skills/adp-cli/` 的根目录，执行：
-
-```sh
-npm install -g .
-adp version
-adp skills
-```
-
-这样安装的是当前仓库中的 CLI 和配套指南，可直接使用仓库已实现但尚未发布到 npm 的能力。命令不会自动下载远端最新源码；要更新到新的仓库版本，先更新或重新下载仓库，再在对应根目录执行 `npm install -g .`。
-
-源码安装通常链接仓库目录，请保留该目录，不要安装后将其删除或移动。安装完成后，可以在其他目录运行 `adp`。
-
-#### 仅有独立 Skill，或使用 npm 正式版
+#### 使用 npm 正式包
 
 准备好 Node.js 和 npm，然后执行：
 
@@ -88,7 +65,7 @@ adp --help
 
 该命令安装 npm 的 `latest` 正式版。以后升级正式版，重新执行同一条 `npm install -g` 命令即可。
 
-> 当前发布状态：npm 正式版为 `1.11.0`，本仓库版本为 `2.0.0-beta.1`，尚未发布到 npm。正式版暂不支持本页下述的 `adp skills`、`adp task` 及新版命令示例。已下载完整仓库的用户可按上一节安装配套版本；仅使用独立 Skill 时，需要等待兼容的正式包发布后再升级。
+> 当前发布状态：npm 正式版为 `1.11.0`，本仓库版本为 `2.0.0-beta.1`，尚未发布到 npm。正式版暂不支持本页下述的 `adp skills`、`adp task` 及新版命令示例。使用本 Skill 前，需要先发布包含这些能力的正式 CLI 包，再通过上面的 npm 命令安装或升级；仅添加 Skill 不会补齐 CLI 中缺少的命令。
 
 `adp skills` 无需 API Key。它的第一行是内置指南的绝对目录；在执行 CLI 的同一环境打开其中的 `README.md`，再按任务读取参考文件。
 
@@ -118,7 +95,7 @@ adp doctor --json
 
 ### 第三步：添加 Skill
 
-将 [SKILL.md](SKILL.md) 按宿主的要求添加到智能体平台。可以使用已下载的完整仓库，也可以只分发外层 Skill；独立分发时无需一并复制 CLI 源码或内置指南。宿主需要能执行终端命令、读取本地文件，并访问按上述任一方式安装的 CLI。安装 CLI 不会自动把 Skill 注册到智能体平台。
+将 [SKILL.md](SKILL.md) 按宿主的要求放入独立的 Skill 目录并添加到智能体平台，无需一并复制 CLI 源码或内置指南。宿主需要能执行终端命令、读取本地文件，并访问通过 npm 安装的 CLI。仅安装 npm 包不会自动把 Skill 注册到智能体平台。
 
 准备好文件后，直接说明目标：
 
@@ -176,7 +153,7 @@ adp task parse TASK_ID --action cancel --json
 - **找不到 `adp`**：重新打开终端，并确认 npm 的全局命令目录已加入 `PATH`。可用 `npm prefix -g` 查看安装前缀；Windows 的命令通常在此前缀下，macOS / Linux 通常在其 `bin` 子目录下。
 - **PowerShell 提示脚本执行受限**：可将安装命令中的 `npm` 换成 `npm.cmd`，将 `adp` 换成 `adp.cmd`。
 - **提示 `PYTHON_UNAVAILABLE`**：若所安装的 CLI 提示此错误，按提示准备 Python 3.10+ 并加入 `PATH`，或用 `ADP_PYTHON` 指定 Python 可执行文件的完整路径；变量值只写可执行文件路径，不带启动参数。
-- **提示不认识 `skills` 或 `task`**：先运行 `adp version` 和 `adp --help`，核对正在执行的版本。完整仓库用户在对应根目录重新执行 `npm install -g .`；独立 Skill 用户通过正式 npm 包升级，若最新版仍未提供所需命令，则需要发布兼容版本。
+- **提示不认识 `skills` 或 `task`**：先运行 `adp version` 和 `adp --help`，再用上面的正式 npm 命令升级。最新版仍不支持时，需要发布兼容版本；不要把 CLI 版本差异当成账号权限或服务不可用。
 - **正式 npm 包提示不支持当前系统或缺少可执行程序**：当前正式版支持 Windows、macOS、Linux 的 x64 / arm64；安装时不要省略 npm 可选依赖。
 
 ## 💬 支持与联系我们
