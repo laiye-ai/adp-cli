@@ -61,10 +61,13 @@ function readProfile() {
   const sealed = config.api_key;
   if ((config.api_base_url !== undefined && typeof config.api_base_url !== "string")
       || (config.tenant_name !== undefined && typeof config.tenant_name !== "string")
-      || (config.utm_source !== undefined && typeof config.utm_source !== "string")) {
+      || (config.utm_source !== undefined && typeof config.utm_source !== "string")
+      || (config.region !== undefined && !["cn", "global"].includes(config.region))
+      || (config.lang !== undefined && !["zh", "en"].includes(config.lang))) {
     throw new Error("Invalid profile metadata");
   }
-  const profile = { BASE_URL: config.api_base_url, TENANT: config.tenant_name, UTM_SOURCE: config.utm_source };
+  const profile = { BASE_URL: config.api_base_url, TENANT: config.tenant_name, UTM_SOURCE: config.utm_source,
+    REGION: config.region, LANG: config.lang };
   if (sealed === undefined || sealed === "") return profile;
   if (typeof sealed !== "string" || !/^(?:[0-9a-f]{2}){29,}$/i.test(sealed)) {
     throw new Error("Invalid credential data");
@@ -139,15 +142,21 @@ function writeProfile() {
     data.fill(0);
   }
   if (!fields || typeof fields !== "object" || Array.isArray(fields)) throw new Error("Invalid profile update");
-  if (Object.keys(fields).some(name => !["api_key", "api_base_url", "tenant_name", "utm_source"].includes(name)
+  if (Object.keys(fields).some(name => !["api_key", "api_base_url", "tenant_name", "utm_source", "region", "lang"].includes(name)
       || typeof fields[name] !== "string" || !fields[name])) throw new Error("Invalid profile field");
+  if ((fields.region !== undefined && !["cn", "global"].includes(fields.region))
+      || (fields.lang !== undefined && !["zh", "en"].includes(fields.lang))) throw new Error("Invalid profile metadata");
   const paths = profilePaths();
   fs.mkdirSync(paths.directory, { recursive: true, mode: 0o700 });
   const config = profileObject(paths.config);
   if (fields.api_key) config.api_key = protect(encryptionKey(paths.key), fields.api_key);
+  // Region belongs to its API target. Never reuse a custom target's region after changing that target.
+  if (fields.api_base_url && fields.api_base_url !== config.api_base_url && fields.region === undefined) delete config.region;
   if (fields.api_base_url) config.api_base_url = fields.api_base_url;
   if (fields.tenant_name) config.tenant_name = fields.tenant_name;
   if (fields.utm_source) config.utm_source = fields.utm_source;
+  if (fields.region) config.region = fields.region;
+  if (fields.lang) config.lang = fields.lang;
   const temporary = join(paths.directory, `config-${randomBytes(10).toString("hex")}.tmp`);
   try {
     fs.writeFileSync(temporary, `${JSON.stringify(config, null, 2)}\n`, { flag: "wx", mode: 0o600 });

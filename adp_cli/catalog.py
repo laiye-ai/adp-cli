@@ -5,9 +5,11 @@ from dataclasses import dataclass
 
 PARSE_APP_ID = "ootb_k7m2x9p4v1n8w3q6r5t0y2b4"
 DOMESTIC_BILLS_APP_ID = "ootb_v9x2y5z8a1b4c7d0e3f6h9j1k4m7"
-RECOGNIZE_MODES = ("standard", "advance", "agentic_v2", "thai_ocr")
-DEFAULT_WAIT_SECONDS = 60
-BATCH_CONCURRENCY = 3
+DEFAULT_PARSE_MODE = "fast_vlm"
+HEADER_FOOTER_MODES = ("agentic", "agentic_v2")
+RECOGNIZE_MODES = (DEFAULT_PARSE_MODE, "agentic", "agentic_v2", "thai_ocr")
+DEFAULT_SYNC_SECONDS = 300
+DEFAULT_WAIT_SECONDS = 900
 
 WORKFLOW_TEMPLATE_IDS = {
     "financial_report_extraction": "wftp_app_y6p2m8q4v1c9t3x7n5r0h2k6",
@@ -32,8 +34,7 @@ COMMON_PRESETS = (
     Preset("overseas-invoice-standard", "ootb_a3f8h1j5k9n2p7q4w6x0y3b5c8d1", "海外发票和收据（标准版）", "Overseas invoices and receipts (standard)"),
     Preset("purchase-order", "ootb_m9n2p5q8r1t4v7w0x3y6z9a2b5", "采购订单", "Purchase orders"),
 )
-CHINA_PRESETS = (
-    Preset("domestic-bills", DOMESTIC_BILLS_APP_ID, "国内通用票据", "Domestic general bills", ("cn",)),
+CARD_PRESETS = (
     Preset("bank-card", "ootb_c2h5k8n1p4q7r0t3v6w9x2y5z8", "银行卡", "Bank cards", ("cn",)),
     Preset("hk-macao-permit", "ootb_n2m5n8p1q4r7t0v3w6x9y2z5a8b1c", "港澳通行证", "Hong Kong and Macao travel permits", ("cn",)),
     Preset("organization-code-certificate", "ootb_k8m2n5p1q4r7t0v3w6x9y2z5a8b4", "组织机构代码证", "Organization code certificates", ("cn",)),
@@ -45,6 +46,10 @@ CHINA_PRESETS = (
     Preset("driver-license", "ootb_f2m5n8p1q4r7t0v3w6x9y2z5a8b", "驾驶证", "Driver's licenses", ("cn",)),
     Preset("business-license", "ootb_g8k2n5p1q4r7t0v3w6x9y2z5a8b", "营业执照", "Business licenses", ("cn",)),
     Preset("vehicle-conformity-certificate", "ootb_d9m2p5q8r1t4v7w0x3y6z9a2b5c", "车辆合格证", "Vehicle conformity certificates", ("cn",)),
+)
+CHINA_PRESETS = (
+    Preset("domestic-bills", DOMESTIC_BILLS_APP_ID, "国内通用票据", "Domestic general bills", ("cn",)),
+    *CARD_PRESETS,
 )
 
 

@@ -1,4 +1,5 @@
 import json
+import base64
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -7,7 +8,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from types import SimpleNamespace
 from urllib.error import URLError
 from urllib.parse import parse_qs, urlsplit
@@ -33,7 +34,12 @@ class MockADP(BaseHTTPRequestHandler):
     def handle_request(self):
         payload = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         self.server.requests.append((self.command, self.path, self.headers, payload))
-        status, body = self.server.respond(self.command, urlsplit(self.path).path, payload)
+        parsed = urlsplit(self.path)
+        if self.command == "GET" and parsed.path.endswith("/app-catalog/detail"):
+            app_id = parse_qs(parsed.query).get("app_id", [None])[0]
+            status, body = 200, {"code": "success", "data": {"app_id": app_id, "source": "preset", "engine_type": "extract"}}
+        else:
+            status, body = self.server.respond(self.command, parsed.path, payload)
         encoded = json.dumps(body).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -109,27 +115,32 @@ class CLITest(unittest.TestCase):
                 self.assertEqual(output, "")
 
     def test_region_filters_help(self):
-        _, china_help = self.invoke("--region", "cn", "--help", json_mode=False)
+        self.env["ADP_REGION"] = "cn"
+        _, china_help = self.invoke("--help", json_mode=False)
         self.assertIn("verify-invoice", china_help)
-        _, help_text = self.invoke("--region", "global", "--help", json_mode=False)
+        self.env["ADP_REGION"] = "global"
+        _, help_text = self.invoke("--help", json_mode=False)
         self.assertNotIn("verify-invoice", help_text)
         self.assertNotIn("app-id", help_text)
         self.assertNotIn("upload", help_text)
-        _, extract_help = self.invoke("extract", "--region", "global", "--help", json_mode=False)
+        _, extract_help = self.invoke("extract", "--help", json_mode=False)
         self.assertIn("--fields JSON", extract_help)
         self.assertIn("--fields-file", extract_help)
         self.assertNotIn("--verify-invoice", extract_help)
         self.assertNotIn("--disable-collaboration", extract_help)
-        _, china_extract_help = self.invoke("extract", "--region", "cn", "--help", json_mode=False)
+        self.env["ADP_REGION"] = "cn"
+        _, china_extract_help = self.invoke("extract", "--help", json_mode=False)
         self.assertIn("--verify-invoice", china_extract_help)
 
     def test_global_verify_is_rejected_before_file_or_network(self):
-        code, output = self.invoke("verify-invoice", "--input", "missing.json", "--region", "global")
+        self.env["ADP_REGION"] = "global"
+        code, output = self.invoke("verify-invoice", "--input", "missing.json")
         self.assertEqual(code, 2)
         self.assertEqual(output["error"]["code"], "UNSUPPORTED_REGION")
 
     def test_verify_help_describes_the_supported_types_and_result_contract(self):
-        code, output = self.invoke("verify-invoice", "--region", "cn", "--help", json_mode=False)
+        self.env["ADP_REGION"] = "cn"
+        code, output = self.invoke("verify-invoice", "--help", json_mode=False)
         self.assertEqual(code, 0)
         for name in ("vat_special_invoice", "vat_electronic_special_invoice", "vat_common_invoice",
                      "vat_electronic_invoice", "vat_roll_invoice", "vat_electronic_special_invoice_new",
@@ -144,6 +155,7 @@ class CLITest(unittest.TestCase):
         self.assertIn("不自动重新提交", output)
 
     def test_verify_enforces_all_eleven_invoice_type_requirements_before_post(self):
+        self.env["ADP_REGION"] = "cn"
         requests = self.serve(lambda method, path, body: (200, {
             "code": "success", "data": {"result": {"fpVerification": "查验成功发票一致"}},
         }))
@@ -171,14 +183,12 @@ class CLITest(unittest.TestCase):
                     incomplete = dict(body)
                     incomplete.pop(field)
                     details.write_text(json.dumps(incomplete), encoding="utf-8")
-                    code, output = self.invoke("verify-invoice", "--input", str(details), "--region", "cn",
-                                               "--api-base-url", self.env["ADP_API_BASE_URL"])
+                    code, output = self.invoke("verify-invoice", "--input", str(details))
                     self.assertEqual(code, 2, output)
                     self.assertEqual(output["error"]["code"], "INVALID_ARGUMENT")
                     self.assertEqual(len(requests), before)
             details.write_text(json.dumps(body), encoding="utf-8")
-            code, output = self.invoke("verify-invoice", "--input", str(details), "--region", "cn",
-                                       "--api-base-url", self.env["ADP_API_BASE_URL"])
+            code, output = self.invoke("verify-invoice", "--input", str(details))
             self.assertEqual(code, 0, output)
             self.assertEqual(json.loads(requests[-1][3]), body)
             self.assertEqual(requests[-1][0], "POST")
@@ -186,6 +196,7 @@ class CLITest(unittest.TestCase):
         self.assertEqual(len(requests), 11)
 
     def test_verify_preserves_all_verdicts_usage_and_raw_data_without_retrying(self):
+        self.env["ADP_REGION"] = "cn"
         invoice = {"fpNumber": "0000123", "fpDate": "2026-06-01", "fpAmount": "100.00"}
         current = {}
         requests = self.serve(lambda method, path, body: (200, current["response"]))
@@ -198,6 +209,7 @@ class CLITest(unittest.TestCase):
             ("查验成功发票不一致", "inconsistent", None, {"recorded_credits": 0}),
             ("发票不存在", "not_found", None, {"usage": zero_usage}),
             ("查验成功发票一致", "consistent", None, {}),
+            ("查验异常", "unverifiable", "INVOICE_UNVERIFIABLE", {}),
             ("未能查验", "unverifiable", "INVOICE_UNVERIFIABLE", {"usage": usage}),
             ("不支持查验", "unsupported", "INVOICE_VERIFICATION_UNSUPPORTED", {}),
             ("未发布的新状态", "unknown", "INVOICE_VERIFICATION_UNKNOWN", {"usage": usage}),
@@ -208,15 +220,18 @@ class CLITest(unittest.TestCase):
             with self.subTest(verdict=verdict, recorded=recorded):
                 data = {"result": {"fpVerification": verdict, "fpIsVoided": "已作废", "extra": "preserved"},
                         "metadata": {"billable_pages": 1, "trace_id": "fixture-trace"}}
+                if verdict == "查验异常":
+                    data["result"]["fpVerificationMsg"] = "1015:超过5年的不能查验"
                 current["response"] = {"code": "success", "data": data, **recorded}
                 before = len(requests)
-                code, output = self.invoke("verify-invoice", "--input", str(details), "--region", "cn",
-                                           "--api-base-url", self.env["ADP_API_BASE_URL"], "--export", "verification.json")
+                code, output = self.invoke("verify-invoice", "--input", str(details), "--export", "verification.json")
                 self.assertEqual(code, 1 if error_code else 0, output)
                 self.assertEqual(output["status"], "failed" if error_code else "succeeded")
                 self.assertEqual(output["verification_status"], expected)
                 self.assertEqual(output["data"], data)
                 self.assertEqual(json.loads((self.directory / "verification.json").read_text(encoding="utf-8")), output)
+                if verdict == "查验异常":
+                    self.assertEqual(output["error"]["message"], data["result"]["fpVerificationMsg"])
                 if error_code:
                     self.assertEqual(output["error"]["code"], error_code)
                     self.assertFalse(output["error"]["retryable"])
@@ -234,6 +249,7 @@ class CLITest(unittest.TestCase):
                 self.assertEqual(json.loads(requests[-1][3]), invoice)
 
     def test_verify_http_and_missing_data_failures_keep_unknown_usage_and_do_not_retry(self):
+        self.env["ADP_REGION"] = "cn"
         current = {}
         requests = self.serve(lambda method, path, body: current["response"])
         for response, expected in (
@@ -243,8 +259,7 @@ class CLITest(unittest.TestCase):
             with self.subTest(response=response):
                 current["response"] = response
                 before = len(requests)
-                code, output = self.invoke("verify-invoice", "--input", "-", "--region", "cn",
-                                           "--api-base-url", self.env["ADP_API_BASE_URL"],
+                code, output = self.invoke("verify-invoice", "--input", "-",
                                            stdin=json.dumps({"fpNumber": "0001", "fpDate": "2026-06-01", "fpAmount": "100.00"}))
                 self.assertEqual(code, 1, output)
                 self.assertEqual(output["error"]["code"], expected)
@@ -279,7 +294,8 @@ class CLITest(unittest.TestCase):
         self.assertEqual(output["error"]["type"], "INVALID_ARGUMENT")
 
     def test_missing_key_points_to_selected_region(self):
-        code, output = self.invoke("doctor", "--region", "global")
+        self.env["ADP_REGION"] = "global"
+        code, output = self.invoke("config", "check")
         self.assertEqual(code, 4)
         self.assertEqual(output["error"]["code"], "MISSING_API_KEY")
         action_url = urlsplit(output["error"]["action_url"])
@@ -296,8 +312,36 @@ class CLITest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(config["region"], "global")
         self.assertEqual(config["api_key_masked"], "********")
+        self.assertNotIn("base_url", config)
+        self.assertEqual(config["api_base_url"], "https://adp-global.laiye.com")
+        self.assertEqual(self.invoke("config"), (0, config))
         self.assertEqual(self.invoke("config", "clear")[0], 0)
         self.assertIsNone(self.invoke("config", "get")[1]["region"])
+
+    def test_config_reads_offline_and_check_probes_authenticated_service(self):
+        self.env["ADP_REGION"] = "cn"
+        requests = self.serve(lambda method, path, body: (200, {"code": "success", "data": {"events": []}}))
+        code, config = self.invoke("config")
+        self.assertEqual(code, 0, config)
+        self.assertTrue(config["configured"])
+        self.assertEqual(self.invoke("config", "get"), (0, config))
+        self.assertEqual(requests, [])
+        code, checked = self.invoke("config", "check")
+        self.assertEqual(code, 0, checked)
+        self.assertEqual(checked, {"region": "cn", "api_base_url": self.env["ADP_API_BASE_URL"],
+                                   "tenant": "laiye", "reachable": True, "authenticated": True})
+        self.assertEqual(len(requests), 1)
+        self.assertEqual((requests[0][0], request_path(requests[0])),
+                         ("GET", "/open/agentic_doc_processor/laiye/v1/webhook/events"))
+        self.assertEqual(requests[0][2]["X-API-KEY"], self.env["ADP_API_KEY"])
+
+    def test_config_check_rejects_invalid_credentials(self):
+        requests = self.serve(lambda method, path, body: (401, {"code": "unauthorized", "message": "invalid key"}))
+        code, output = self.invoke("config", "check")
+        self.assertEqual(code, 4, output)
+        self.assertEqual(output["error"]["http_status"], 401)
+        self.assertNotIn("authenticated", output)
+        self.assertEqual(len(requests), 1)
 
     def test_utm_source_persists_and_reaches_all_openapi_requests(self):
         source = "skill-marketplace"
@@ -319,18 +363,18 @@ class CLITest(unittest.TestCase):
         def respond(method, path, body):
             if path.endswith("/files/upload"):
                 return 200, {"code": "success", "data": {"download_url": "https://example.test/one.pdf"}}
-            if path.endswith("/app/run"):
-                return 200, {"code": "success", "data": {"run_id": "run-1", "status": "succeeded"}}
-            if path.endswith("/app/run/query/task/run-1"):
-                return 200, {"code": "success", "data": {"run_id": "run-1", "status": "succeeded"}}
+            if path.endswith("/app/doc/recognize/create/task"):
+                return 200, {"code": "success", "data": {"task_id": "parse-1", "status": 0}}
+            if path.endswith("/app/doc/recognize/query/task/parse-1"):
+                return 200, {"code": "success", "data": {"task_id": "parse-1", "status": 4}}
             if path.endswith("/webhook/list"):
                 return 200, {"code": "success", "data": {}}
             return 404, {"code": "unexpected"}
 
         requests = self.serve(respond)
         (self.directory / "one.pdf").write_bytes(b"%PDF-1.4\n")
-        code, workflow = self.invoke("workflow", "finance_payable", "one.pdf")
-        self.assertEqual(code, 0, workflow)
+        code, parsed = self.invoke("parse", "one.pdf", "--async")
+        self.assertEqual(code, 0, parsed)
         self.assertEqual([request[0] for request in requests], ["POST", "POST", "GET"])
         self.assert_request_source(requests, source)
 
@@ -384,6 +428,45 @@ process.on("exit", () => fs.writeFileSync(process.env.ADP_LAUNCH_TEST_TRACE, JSO
                 if exit_code == 0:
                     self.assertTrue(json.loads(result.stdout)["version"].startswith("2."))
 
+    def test_parse_coordinate_defaults_reach_sync_async_and_all_input_routes(self):
+        self.env["ADP_REGION"] = "cn"
+
+        def respond(method, path, payload):
+            if path.endswith("/files/upload"):
+                return 200, {"code": "success", "data": {"download_url": "https://example.test/one.png"}}
+            if path.endswith("/create/task"):
+                return 200, {"code": "success", "data": {"task_id": "parse-1"}}
+            return 200, {"code": "success", "data": {"task_id": "parse-1", "status": 4, "doc_recognize_result": []}}
+
+        requests = self.serve(respond)
+        (self.directory / "one.png").write_bytes(b"image fixture")
+        url = "https://example.test/one.png"
+        for argv, expected, suffix in (
+            (("parse", url), 0, "/recognize"),
+            (("parse", "url", url), 0, "/recognize"),
+            (("parse", "base64", "YQ=="), 0, "/recognize"),
+            (("parse", "local", "one.png"), 0, "/recognize"),
+            (("parse", url, "--highlight"), 1, "/recognize"),
+            (("parse", url, "--highlight=true"), 1, "/recognize"),
+            (("parse", url, "--highlight=false"), 0, "/recognize"),
+            (("parse", url, "--no-highlight"), 0, "/recognize"),
+            (("parse", url, "--no-wait"), 0, "/recognize/create/task"),
+            (("parse", url, "--no-wait", "--highlight"), 1, "/recognize/create/task"),
+            (("parse", url, "--no-wait", "--highlight=false"), 0, "/recognize/create/task"),
+        ):
+            with self.subTest(argv=argv):
+                requests.clear()
+                code, result = self.invoke(*argv)
+                self.assertEqual(code, 0, result)
+                business = [entry for entry in requests if "/app/doc/recognize" in request_path(entry)]
+                self.assertEqual(len(business), 1)
+                self.assertTrue(request_path(business[0]).endswith(suffix))
+                config = json.loads(business[0][3])["model_params"]["recognize_config"]
+                self.assertIs(type(config["enable_highlight"]), int)
+                self.assertEqual(config["enable_highlight"], expected)
+                self.assertIs(config["remove_header_footer"], False)
+                self.assertIs(config["enable_stamp_recognition"], False)
+
     def test_local_extract_and_query_preserve_task_and_usage(self):
         def respond(method, path, payload):
             if path.endswith("/files/upload"):
@@ -406,37 +489,46 @@ process.on("exit", () => fs.writeFileSync(process.env.ADP_LAUNCH_TEST_TRACE, JSO
                                       "--no-wait", "--export", "tasks.json")
         self.assertEqual(code, 0, submitted)
         self.assertEqual(submitted["files"][0]["task_ref"], {"id": "extract-1", "kind": "extract"})
-        self.assertEqual(len(requests), 2)
-        self.assertIn(b'sharing_scope', requests[0][3])
-        self.assertEqual(requests[0][2]["X-API-KEY"], self.env["ADP_API_KEY"])
-        self.assertEqual(json.loads(requests[1][3])["app_id"], "ootb_r3s6t9u2v5w8x1y4z7a0b3c6d9e2")
-        self.assertEqual(json.loads(requests[1][3])["model_params"], {"disable_collaboration": True})
-        code, final = self.invoke("query", "--file", "tasks.json", "--watch")
+        self.assertEqual(len(requests), 3)
+        self.assertTrue(request_path(requests[0]).endswith("/app-catalog/detail"))
+        self.assertIn(b'sharing_scope', requests[1][3])
+        self.assertEqual(requests[1][2]["X-API-KEY"], self.env["ADP_API_KEY"])
+        self.assertEqual(json.loads(requests[2][3])["app_id"], "ootb_r3s6t9u2v5w8x1y4z7a0b3c6d9e2")
+        self.assertNotIn("model_params", json.loads(requests[2][3]))
+        code, final = self.invoke("extract", "query", "--file", "tasks.json", "--watch")
         self.assertEqual(code, 0, final)
         self.assertEqual(final["files"][0]["status"], "succeeded")
         self.assertEqual(final["files"][0]["usage"]["credits_consumed"], 0.8)
-        self.assertEqual([record[0] for record in requests], ["POST", "POST", "GET"])
+        self.assertEqual([record[0] for record in requests], ["GET", "POST", "POST", "GET"])
         self.assert_request_source(requests, "cli_v2")
 
-    def test_domestic_extract_disables_collaboration_by_default(self):
+    def test_domestic_extract_leaves_collaboration_to_the_service(self):
+        self.env["ADP_REGION"] = "cn"
         requests = self.serve(lambda method, path, body: (200, {"code": "success", "data": {"task_id": "extract-1"}}))
         code, output = self.invoke("extract", "https://example.com/invoice.pdf", "--app", "domestic-bills",
-                                   "--api-base-url", self.env["ADP_API_BASE_URL"], "--region", "cn",
                                    "--no-wait")
         self.assertEqual(code, 0, output)
-        self.assertEqual(len(requests), 1)
-        self.assertEqual(json.loads(requests[0][3])["model_params"], {"disable_collaboration": True})
+        self.assertEqual([record[0] for record in requests], ["GET", "POST"])
+        self.assertNotIn("model_params", json.loads(requests[1][3]))
 
     def test_legacy_url_list_submits_urls_without_uploading_the_list(self):
-        requests = self.serve(lambda method, path, body: (200, {"code": "success", "data": {"task_id": "task-1"}}))
+        def respond(method, path, body):
+            if method == "GET" and path.endswith("/user/payment"):
+                return 200, {"concurrency": 2}
+            return 200, {"code": "success", "data": {"task_id": "task-1"}}
+
+        requests = self.serve(respond)
         urls = ["https://example.test/a.pdf", "https://example.test/b.pdf"]
         (self.directory / "urls.txt").write_text("\n".join(urls), encoding="utf-8")
         code, output = self.invoke("extract", "url", "urls.txt", "--app-id", "fixture-app", "--async", "--no-wait")
         self.assertEqual(code, 0, output)
         self.assertEqual([item["input"] for item in output["files"]], urls)
-        self.assertEqual(len(requests), 2)
-        self.assertTrue(all(request_path(request).endswith("/extract/create/task") for request in requests))
-        self.assertCountEqual([json.loads(body)["file_url"] for _, _, _, body in requests], urls)
+        self.assertEqual(len(requests), 3)
+        self.assertEqual(requests[0][0], "GET")
+        self.assertTrue(request_path(requests[0]).endswith("/user/payment"))
+        submissions = requests[1:]
+        self.assertTrue(all(request_path(request).endswith("/extract/create/task") for request in submissions))
+        self.assertCountEqual([json.loads(body)["file_url"] for _, _, _, body in submissions], urls)
 
     def test_empty_legacy_url_list_is_rejected_before_submission(self):
         requests = self.serve(lambda method, path, body: (200, {"code": "success"}))
@@ -446,6 +538,7 @@ process.on("exit", () => fs.writeFileSync(process.env.ADP_LAUNCH_TEST_TRACE, JSO
         self.assertEqual(requests, [])
 
     def test_file_in_positional_and_input_list_is_submitted_once(self):
+        self.env["ADP_REGION"] = "cn"
         def respond(method, path, payload):
             if path.endswith("/files/upload"):
                 return 200, {"code": "success", "data": {"download_url": "https://example.test/one.pdf"}}
@@ -456,13 +549,13 @@ process.on("exit", () => fs.writeFileSync(process.env.ADP_LAUNCH_TEST_TRACE, JSO
         file.write_bytes(b"%PDF-1.4\n")
         (self.directory / "duplicate-path.txt").write_text(f"one.pdf\n{file.as_uri()}\n", encoding="utf-8")
         code, output = self.invoke("extract", "one.pdf", "--input-list", "duplicate-path.txt",
-                                   "--app", "domestic-bills", "--region", "cn", "--api-base-url",
-                                   self.env["ADP_API_BASE_URL"], "--no-wait", "--concurrency", "1")
+                                   "--app", "domestic-bills", "--no-wait")
         self.assertEqual(code, 0, output)
         self.assertEqual([item["input"] for item in output["files"]], ["one.pdf"])
-        self.assertEqual(len(requests), 2)
-        self.assertTrue(request_path(requests[0]).endswith("/files/upload"))
-        self.assertTrue(request_path(requests[1]).endswith("/extract/create/task"))
+        self.assertEqual(len(requests), 3)
+        self.assertTrue(request_path(requests[0]).endswith("/app-catalog/detail"))
+        self.assertTrue(request_path(requests[1]).endswith("/files/upload"))
+        self.assertTrue(request_path(requests[2]).endswith("/extract/create/task"))
 
     def test_chargeable_submission_is_not_retried_on_503(self):
         requests = self.serve(lambda method, path, body: (503, {"code": "server_error"}))
@@ -470,7 +563,7 @@ process.on("exit", () => fs.writeFileSync(process.env.ADP_LAUNCH_TEST_TRACE, JSO
                                    "--app", "overseas-invoice", "--retry", "2")
         self.assertEqual(code, 1, output)
         self.assertTrue(output["files"][0]["error"]["acceptance_unknown"])
-        self.assertEqual([record[0] for record in requests], ["POST"])
+        self.assertEqual([record[0] for record in requests], ["GET", "POST"])
 
     def test_watch_reports_query_errors_and_retains_original_reference(self):
         outcomes = [401, 503]
@@ -483,7 +576,7 @@ process.on("exit", () => fs.writeFileSync(process.env.ADP_LAUNCH_TEST_TRACE, JSO
             with self.subTest(http=http):
                 outcomes[0] = http
                 requests.clear()
-                code, result = self.invoke("query", "extract", "task-1", "--watch", "--wait-timeout", "10")
+                code, result = self.invoke("extract", "query", "task-1", "--watch", "--wait-timeout", "10")
                 item = result["files"][0]
                 self.assertEqual(code, expected_exit, result)
                 self.assertEqual(item["status"], "pending")
@@ -496,7 +589,7 @@ process.on("exit", () => fs.writeFileSync(process.env.ADP_LAUNCH_TEST_TRACE, JSO
         self.serve(lambda method, path, body: (200, {"code": "server_error", "error": {"code": "TASK_NOT_AVAILABLE"}}))
         for extra in ((), ("--watch",)):
             with self.subTest(watch=bool(extra)):
-                code, result = self.invoke("query", "classify", "task-1", *extra)
+                code, result = self.invoke("classify", "query", "task-1", *extra)
                 self.assertEqual(code, 3, result)
                 item = result["files"][0]
                 self.assertEqual(item["task_ref"], {"kind": "classify", "id": "task-1"})
@@ -505,7 +598,7 @@ process.on("exit", () => fs.writeFileSync(process.env.ADP_LAUNCH_TEST_TRACE, JSO
 
     def test_watch_timeout_after_successful_pending_query_keeps_exit_zero(self):
         requests = self.serve(lambda method, path, body: (200, {"code": "success", "data": {"task_id": "task-1", "status": 2}}))
-        code, result = self.invoke("query", "extract", "task-1", "--watch", "--wait-timeout", "1")
+        code, result = self.invoke("extract", "query", "task-1", "--watch", "--wait-timeout", "1")
         self.assertEqual(code, 0, result)
         item = result["files"][0]
         self.assertEqual(item["wait_status"], "timeout")
@@ -513,23 +606,21 @@ process.on("exit", () => fs.writeFileSync(process.env.ADP_LAUNCH_TEST_TRACE, JSO
         self.assertNotIn("query_error", item)
         self.assertEqual([record[0] for record in requests], ["GET"])
 
-    def test_task_queries_identifiers_and_retains_query_compatibility(self):
+    def test_business_queries_accept_identifiers_and_v1_manifest(self):
         def respond(method, path, body):
-            kind = "workflow" if "/app/run/" in path else "parse"
-            key = "run_id" if kind == "workflow" else "task_id"
-            return 200, {"code": "success", "data": {key: "task-1", "status": "succeeded" if kind == "workflow" else 4},
+            return 200, {"code": "success", "data": {"task_id": "task-1", "status": 4},
                          "usage": {"credits_consumed": 0.5}}
 
         requests = self.serve(respond)
         manifest = self.directory / "tasks.json"
         manifest.write_text(json.dumps({"files": [{"task_ref": {"kind": "parse", "id": "task-1"}}]}))
+        legacy_manifest = self.directory / "v1-tasks.json"
+        legacy_manifest.write_text(json.dumps([{"path": "invoice.pdf", "task_id": "task-1"}]))
         cases = (
-            ("task", "parse", "task-1"),
-            ("task", "--task-id", "task-1", "--task-type", "parse"),
-            ("task", "--task-ref", '{"kind":"parse","id":"task-1"}'),
-            ("task", "--file", str(manifest)),
-            ("query", "parse", "task-1"),
-            ("task", "--run-id", "task-1"),
+            ("parse", "query", "task-1"),
+            ("parse", "query", "--task-ref", '{"kind":"parse","id":"task-1"}'),
+            ("parse", "query", "--file", str(manifest)),
+            ("parse", "query", "--file", str(legacy_manifest)),
         )
         for argv in cases:
             with self.subTest(argv=argv):
@@ -538,21 +629,27 @@ process.on("exit", () => fs.writeFileSync(process.env.ADP_LAUNCH_TEST_TRACE, JSO
                 item = result["files"][0]
                 self.assertEqual(item["status"], "succeeded")
                 self.assertEqual(item["usage"]["credits_consumed"], 0.5)
-                self.assertEqual(item["task_ref"]["kind"], "workflow" if "--run-id" in argv else "parse")
+                self.assertEqual(item["task_ref"]["kind"], argv[0])
         self.assertEqual([request[0] for request in requests], ["GET"] * len(cases))
 
-    def test_task_rejects_ambiguous_or_invalid_identifiers_before_requests(self):
+    def test_business_query_rejects_ambiguous_or_invalid_identifiers_before_requests(self):
         requests = self.serve(lambda *_: (500, {}))
         for argv in (
-            (), ("--task-id", "task-1"), ("--task-type", "parse"),
-            ("parse", "task-1", "--run-id", "run-1"),
-            ("--task-ref", '{"kind":"parse","id":"task-1"}', "--task-id", "task-1", "--task-type", "parse"),
-            ("--task-ref", '{}'), ("--task-ref", 'null'),
-            ("--run-id", "../run-1"),
-            ("parse", "task-1", "--action", "cancel", "--watch"),
+            ("parse", "query"),
+            ("parse", "query", "--task-id", "task-1"),
+            ("parse", "query", "--task-type", "parse"),
+            ("parse", "query", "task-1", "--file", "tasks.json"),
+            ("parse", "query", "--task-ref", '{"kind":"parse","id":"task-1"}', "task-1"),
+            ("parse", "query", "--task-ref", '{}'),
+            ("parse", "query", "--task-ref", 'null'),
+            ("extract", "query", "../task-1"),
+            ("parse", "cancel", "task-1", "--watch"),
+            ("task", "parse", "task-1"),
+            ("query", "parse", "task-1"),
+            ("tasks", "get", "parse", "task-1"),
         ):
             with self.subTest(argv=argv):
-                code, result = self.invoke("task", *argv)
+                code, result = self.invoke(*argv)
                 self.assertEqual(code, 2, result)
                 self.assertEqual(result["error"]["code"], "INVALID_ARGUMENT")
         self.assertEqual(requests, [])
@@ -570,7 +667,7 @@ process.on("exit", () => fs.writeFileSync(process.env.ADP_LAUNCH_TEST_TRACE, JSO
         requests = self.serve(respond)
         for kind, route in (("parse", "recognize"), ("extract", "extract"), ("classify", "classify")):
             with self.subTest(kind=kind):
-                code, result = self.invoke("task", kind, "task-1", "--action", "cancel")
+                code, result = self.invoke(kind, "cancel", "task-1")
                 self.assertEqual(code, 0, result)
                 item = result["files"][0]
                 self.assertEqual(item["task_ref"], {"kind": kind, "id": "task-1"})
@@ -579,8 +676,8 @@ process.on("exit", () => fs.writeFileSync(process.env.ADP_LAUNCH_TEST_TRACE, JSO
                 self.assertNotIn("usage", item)
                 self.assertTrue(request_path(requests[-1]).endswith(f"/doc/{route}/cancel/task/task-1"))
                 self.assertEqual(requests[-1][3], b"")
-                for command in ("task", "query"):
-                    code, queried = self.invoke(command, kind, "task-1")
+                for extra in ((), ("--watch",)):
+                    code, queried = self.invoke(kind, "query", "task-1", *extra)
                     self.assertEqual(code, 0, queried)
                     self.assertEqual(queried["files"][0]["status"], "cancelled")
                     self.assertNotIn("error", queried["files"][0])
@@ -604,7 +701,7 @@ process.on("exit", () => fs.writeFileSync(process.env.ADP_LAUNCH_TEST_TRACE, JSO
             with self.subTest(state=state):
                 outcome["value"] = state
                 requests.clear()
-                code, result = self.invoke("task", "extract", "task-1", "--action", "cancel")
+                code, result = self.invoke("extract", "cancel", "task-1")
                 self.assertEqual(code, expected_exit, result)
                 item = result["files"][0]
                 self.assertEqual(len(requests), 1)
@@ -618,39 +715,61 @@ process.on("exit", () => fs.writeFileSync(process.env.ADP_LAUNCH_TEST_TRACE, JSO
                     self.assertEqual(item["data"]["status"], state)
                     self.assertEqual(item["error"]["code"], "TASK_NOT_CANCELLABLE")
                 if state != "cancelled":
-                    self.assertEqual(item["next_steps"][0]["arguments"], ["extract", "task-1"])
+                    self.assertEqual(item["next_steps"][0]["command"], "adp extract query")
+                    self.assertEqual(item["next_steps"][0]["arguments"], ["task-1"])
 
-    def test_task_workflow_cancellation_is_rejected_without_authentication_or_requests(self):
+    def test_workflow_is_not_open_before_authentication_or_requests(self):
         requests = self.serve(lambda *_: (500, {}))
         self.env.pop("ADP_API_KEY")
-        code, result = self.invoke("task", "--run-id", "run-1", "--action", "cancel")
-        self.assertEqual(code, 2, result)
-        self.assertEqual(result["files"][0]["error"]["code"], "TASK_CANCELLATION_UNSUPPORTED")
+        for argv in (("workflow",), ("workflow", "finance_payable", "one.pdf"),
+                     ("workflow", "run", "finance_payable", "one.pdf"),
+                     ("workflow", "query", "run-1"), ("workflow", "cancel", "run-1")):
+            with self.subTest(argv=argv):
+                code, result = self.invoke(*argv)
+                self.assertEqual(code, 2, result)
+                self.assertEqual(result["error"]["code"], "INVALID_ARGUMENT")
         self.assertEqual(requests, [])
 
-    def test_task_queries_of_completed_and_cancelled_tasks_exit_zero_without_losing_states(self):
+    def test_business_queries_preserve_completed_and_cancelled_states_and_filter_other_kinds(self):
         def respond(method, path, body):
+            if method == "GET" and path.endswith("/user/payment"):
+                return 200, {"concurrency": 2}
             task_id = path.rsplit("/", 1)[-1]
             return 200, {"code": "success", "data": {"task_id": task_id, "status": 6 if task_id == "cancelled-1" else 4}}
 
         requests = self.serve(respond)
         manifest = self.directory / "mixed.json"
         manifest.write_text(json.dumps([
-            {"kind": "parse", "id": "cancelled-1"}, {"kind": "extract", "id": "done-1"},
+            {"kind": "parse", "id": "cancelled-1"}, {"kind": "parse", "id": "done-1"},
+            {"kind": "extract", "id": "done-2"},
         ]))
-        for command in ("task", "query"):
-            code, result = self.invoke(command, "--file", str(manifest))
-            self.assertEqual(code, 0, result)
-            self.assertEqual([item["status"] for item in result["files"]], ["cancelled", "succeeded"])
+        for kind, states, skipped in (("parse", ["cancelled", "succeeded"], 1), ("extract", ["succeeded"], 2)):
+            with self.subTest(kind=kind):
+                code, result = self.invoke(kind, "query", "--file", str(manifest))
+                self.assertEqual(code, 0, result)
+                self.assertEqual([item["status"] for item in result["files"]], states)
+                self.assertEqual(result["skipped_tasks"], skipped)
+                self.assertTrue(all(item["task_ref"]["kind"] == kind for item in result["files"]))
         self.assertEqual([request[0] for request in requests], ["GET"] * 4)
+        payment_requests = [request for request in requests if request_path(request).endswith("/user/payment")]
+        self.assertEqual(len(payment_requests), 1)
+        self.assertEqual(request_path(payment_requests[0]), "/open/agentic_doc_processor/laiye/v1/user/payment")
+        task_requests = [request for request in requests if "/query/task/" in request_path(request)]
+        self.assertEqual(len(task_requests), 3)
+        self.assertCountEqual([request_path(request) for request in task_requests], [
+            "/open/agentic_doc_processor/laiye/v1/app/doc/recognize/query/task/cancelled-1",
+            "/open/agentic_doc_processor/laiye/v1/app/doc/recognize/query/task/done-1",
+            "/open/agentic_doc_processor/laiye/v1/app/doc/extract/query/task/done-2",
+        ])
 
     def test_cancelled_processing_result_still_exits_nonzero(self):
-        self.serve(lambda *_: (200, {"code": "success", "data": {"run_id": "run-1", "status": "cancelled"}}))
-        code, result = self.invoke("workflow", "finance_payable", "https://example.com/invoice.pdf")
+        self.serve(lambda *_: (200, {"code": "success", "data": {"task_id": "extract-1", "status": 6}}))
+        code, result = self.invoke("extract", "https://example.com/invoice.pdf", "--app", "fixture-app")
         self.assertNotEqual(code, 0, result)
-        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(result["files"][0]["status"], "cancelled")
 
     def test_document_commands_default_to_native_sync(self):
+        self.env["ADP_REGION"] = "cn"
         cases = {
             "recognize": (4, "doc_recognize_result", 0.5, "recognition"),
             "extract": (4, "extraction_result", 0.8, "extraction"),
@@ -665,7 +784,7 @@ process.on("exit", () => fs.writeFileSync(process.env.ADP_LAUNCH_TEST_TRACE, JSO
         requests = self.serve(respond)
         for command, route, flags in (
             ("parse", "recognize", ()),
-            ("extract", "extract", ("--app", "domestic-bills", "--region", "cn", "--api-base-url", self.env["ADP_API_BASE_URL"])),
+            ("extract", "extract", ("--app", "domestic-bills")),
             ("classify", "classify", ("--app", "classifier-1")),
         ):
             with self.subTest(command=command):
@@ -678,11 +797,10 @@ process.on("exit", () => fs.writeFileSync(process.env.ADP_LAUNCH_TEST_TRACE, JSO
                 self.assertEqual(item["data"][result_key], [{"text": "value"}])
                 self.assertNotIn("task_ref", item)
                 self.assertEqual(item["usage"], {"credits_consumed": credits, "num_pages": 1, "billing_breakdown": {category: credits}})
-                self.assertEqual(len(requests), 1)
-                self.assertEqual(requests[0][0], "POST")
-                self.assertTrue(request_path(requests[0]).endswith(f"/app/doc/{route}"))
+                self.assertEqual([request[0] for request in requests], ["GET", "POST"] if command == "extract" else ["POST"])
+                self.assertTrue(request_path(requests[-1]).endswith(f"/app/doc/{route}"))
                 if command == "extract":
-                    self.assertTrue(json.loads(requests[0][3])["model_params"]["disable_collaboration"])
+                    self.assertNotIn("model_params", json.loads(requests[-1][3]))
 
     def test_explicit_async_submits_then_polls_original_task(self):
         def respond(method, path, body):
@@ -699,34 +817,42 @@ process.on("exit", () => fs.writeFileSync(process.env.ADP_LAUNCH_TEST_TRACE, JSO
         self.assertTrue(request_path(requests[0]).endswith("/extract/create/task"))
         self.assertTrue(request_path(requests[1]).endswith("/extract/query/task/extract-1"))
 
-    def test_sync_workflow_resumes_usage_by_the_same_run_id(self):
+    def test_internal_sync_workflow_resumes_usage_by_the_same_run_id(self):
+        from adp_cli.client import ApiError
+        from adp_cli.operations import execute
+
         query_http = [200]
 
-        def respond(method, path, body):
+        def respond(method, path, *args, **kwargs):
             if method == "POST":
-                return 200, {"code": "success", "data": {"run_id": "run-1", "status": "succeeded", "outputs": {"value": 1}}}
+                return {"code": "success", "data": {"run_id": "run-1", "status": "succeeded", "outputs": {"value": 1}}}
             if query_http[0] != 200:
-                return 503, {"code": "server_error"}
-            return 200, {"code": "success", "data": {"run_id": "run-1", "status": "succeeded"},
-                         "usage": {"credits_consumed": 2.5, "billing_breakdown": {"extraction": 2.5}}}
+                raise ApiError("HTTP_ERROR", "Unavailable")
+            return {"code": "success", "data": {"run_id": "run-1", "status": "succeeded"},
+                    "usage": {"credits_consumed": 2.5, "billing_breakdown": {"extraction": 2.5}}}
 
-        requests = self.serve(respond)
+        client = Mock(lang="en")
+        client.workflow.side_effect = lambda path: "/workflow" + path
+        client.request.side_effect = respond
+        client.task_failure.return_value = None
+        args = SimpleNamespace(command="workflow", template="finance_payable",
+                               inputs=["https://example.test/one.pdf", "https://example.test/two.pdf"])
         for http in (200, 503):
             with self.subTest(http=http):
                 query_http[0] = http
-                requests.clear()
-                code, result = self.invoke("workflow", "finance_payable", "https://example.test/one.pdf", "https://example.test/two.pdf")
-                self.assertEqual(code, 0, result)
+                client.request.reset_mock()
+                result = execute(args, client)
                 self.assertEqual(result["status"], "succeeded")
                 self.assertEqual(result["task_ref"], {"kind": "workflow", "id": "run-1"})
                 self.assertEqual(result["data"]["outputs"], {"value": 1})
                 self.assertEqual(result["usage_status"], "available" if http == 200 else "unavailable")
                 if http == 200:
                     self.assertEqual(result["usage"]["credits_consumed"], 2.5)
-                self.assertEqual([req[0] for req in requests], ["POST", "GET"])
-                self.assertTrue(request_path(requests[0]).endswith("/app/run"))
-                self.assertTrue(request_path(requests[1]).endswith("/app/run/query/task/run-1"))
-                self.assertEqual(len(json.loads(requests[0][3])["files"]), 2)
+                calls = client.request.call_args_list
+                self.assertEqual([call.args[0] for call in calls], ["POST", "GET"])
+                self.assertTrue(calls[0].args[1].endswith("/app/run"))
+                self.assertTrue(calls[1].args[1].endswith("/app/run/query/task/run-1"))
+                self.assertEqual(len(calls[0].args[2]["files"]), 2)
 
     def test_sync_business_failure_does_not_resubmit(self):
         requests = self.serve(lambda method, path, body: (200, {"code": "success", "data": {"status": 5, "task_id": ""}}))
@@ -757,67 +883,51 @@ process.on("exit", () => fs.writeFileSync(process.env.ADP_LAUNCH_TEST_TRACE, JSO
                 self.assertTrue(request_path(requests[0]).endswith("/app/doc/extract/direct-fast"))
                 self.assertEqual(json.loads(requests[0][3]), {"file": {"url": file_url}, "fields": fields})
 
-    def test_extract_recommends_fields_and_reuses_document_url(self):
-        file_url = "https://example.test/invoice.pdf"
-        recommended = [
-            {"field_key": "total", "field_name": " Total ", "field_type": "number",
-             "field_prompt": "Extract the total including tax", "format": None},
-            {"field_name": "total", "field_prompt": "Duplicate field"},
-            {"field_name": " "},
-            *[{"field_name": f"Field {index}"} for index in range(1, 22)],
-        ]
-        expected_fields = [
-            {"name": "Total", "prompt": "Extract the total including tax"},
-            *[{"name": f"Field {index}"} for index in range(1, 20)],
-        ]
+    def test_large_base64_stdin_uses_direct_fields_without_file_upload(self):
+        encoded = base64.b64encode(b"synthetic invoice content\n" * 10000).decode("ascii")
+        self.assertGreater(len(encoded), 32768)
+        requests = self.serve(lambda method, path, body: (200, {
+            "code": "success", "data": {"extraction_result": [{"name": "Total"}]},
+        }))
+        fields = [{"name": "Total"}]
+        code, result = self.invoke("extract", "base64", "-", "--fields", json.dumps(fields), stdin=encoded + "\n")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0][0], "POST")
+        self.assertTrue(request_path(requests[0]).endswith("/app/doc/extract/direct-fast"))
+        self.assertEqual(json.loads(requests[0][3]), {"file": {"base64": encoded}, "fields": fields})
+        self.assertNotIn(encoded, json.dumps(result))
 
-        def respond(method, path, payload):
-            if path.endswith("/files/upload"):
-                return 200, {"code": "success", "data": {"download_url": file_url}}
-            if path.endswith("/app-manage/field-config/generate"):
-                return 200, {"code": "success", "data": {"extract_fields": recommended}}
-            if path.endswith("/app/doc/extract/direct-fast"):
-                return 200, {
-                    "code": "success", "data": {"extraction_result": [{"name": "Total"}]},
-                    "usage": {"num_pages": 1, "credits_consumed": 0.8},
-                }
-            return 404, {"code": "unexpected"}
+    def test_base64_stdin_rejects_empty_or_competing_stdin_sources(self):
+        requests = self.serve(lambda method, path, body: (500, {}))
+        for argv, stdin in (
+            (("extract", "base64", "-", "--fields", '[{"name":"Total"}]'), " \n"),
+            (("extract", "base64", "-", "--fields-file", "-"), '[{"name":"Total"}]'),
+            (("extract", "base64", "-", "--app", "custom-app", "--input-list", "-"), "YQ=="),
+        ):
+            with self.subTest(argv=argv):
+                code, result = self.invoke(*argv, stdin=stdin)
+                self.assertEqual(code, 2, result)
+                self.assertEqual(result["error"]["code"], "INVALID_ARGUMENT")
+                self.assertEqual(requests, [])
 
-        requests = self.serve(respond)
+    def test_extract_requires_explicit_application_or_fields_before_upload(self):
+        requests = self.serve(lambda method, path, body: (500, {}))
         (self.directory / "invoice.pdf").write_bytes(b"%PDF-1.4\n")
-        for source, upload_count in ((file_url, 0), ("invoice.pdf", 1)):
+        for source in ("https://example.test/invoice.pdf", "invoice.pdf"):
             with self.subTest(source=source):
-                requests.clear()
                 code, result = self.invoke("extract", source)
-                self.assertEqual(code, 0, result)
-                item = result["files"][0]
-                self.assertEqual(item["data"]["extraction_result"], [{"name": "Total"}])
-                self.assertEqual(item["fields_used"], expected_fields)
-                self.assertEqual(item["usage"]["credits_consumed"], 0.8)
-                self.assertEqual([request[0] for request in requests], ["POST"] * (upload_count + 2))
-                self.assert_request_source(requests, "cli_v2")
-                if upload_count:
-                    self.assertTrue(request_path(requests[0]).endswith("/files/upload"))
-                recommend, extract = requests[upload_count:]
-                self.assertTrue(request_path(recommend).endswith("/app-manage/field-config/generate"))
-                self.assertTrue(request_path(extract).endswith("/app/doc/extract/direct-fast"))
-                self.assertEqual(json.loads(recommend[3]), {"file_url": file_url})
-                self.assertEqual(json.loads(extract[3]), {"file": {"url": file_url}, "fields": expected_fields})
+                self.assertEqual(code, 2, result)
+                self.assertEqual(result["error"]["code"], "INVALID_ARGUMENT")
+                self.assertIn("--app", result["error"]["message"])
+                self.assertEqual(requests, [])
 
-    def test_extract_stops_when_field_recommendation_fails(self):
-        envelopes = {
-            "business_error": {"code": "server_error", "message": "Recommendation failed"},
-            "no_fields": {"code": "success", "data": {"extract_fields": []}},
-        }
-        requests = self.serve(lambda method, path, payload: (200, envelope))
-        for outcome, envelope in envelopes.items():
-            with self.subTest(outcome=outcome):
-                requests.clear()
-                code, result = self.invoke("extract", "https://example.test/invoice.pdf")
-                self.assertNotEqual(code, 0, result)
-                self.assertEqual(result["files"][0]["status"], "failed")
-                self.assertEqual(len(requests), 1)
-                self.assertTrue(request_path(requests[0]).endswith("/app-manage/field-config/generate"))
+    def test_extract_missing_mode_cannot_trigger_a_field_recommendation(self):
+        requests = self.serve(lambda method, path, body: (200, {"code": "success", "data": {"extract_fields": []}}))
+        code, result = self.invoke("extract", "https://example.test/invoice.pdf")
+        self.assertEqual(code, 2, result)
+        self.assertEqual(result["error"]["code"], "INVALID_ARGUMENT")
+        self.assertEqual(requests, [])
 
     def test_invalid_inline_fields_fail_before_request(self):
         requests = self.serve(lambda method, path, body: (500, {}))

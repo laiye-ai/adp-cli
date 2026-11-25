@@ -11,6 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import urlopen
 
+from . import SCHEMA_VERSION
 from .client import ApiError
 
 
@@ -45,7 +46,7 @@ def version_info():
     return {
         "version": version,
         "channel": "beta" if "-" in version.split("+", 1)[0] else "latest",
-        "schema_version": version,
+        "schema_version": SCHEMA_VERSION,
         "package": PACKAGE["name"],
     }
 

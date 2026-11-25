@@ -19,6 +19,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from .concurrency import AccountConcurrencyCache
+
 
 HOSTS = {"cn": "https://adp.laiye.com", "global": "https://adp-global.laiye.com"}
 REGIONS = {origin: region for region, origin in HOSTS.items()}
@@ -99,6 +101,12 @@ def validate_region(region):
     return region
 
 
+def validate_language(lang):
+    if lang not in {"zh", "en"}:
+        raise ApiError("INVALID_CONFIG", "Set the language to zh or en.")
+    return lang
+
+
 def validate_tenant(tenant):
     if not TENANT_PATTERN.fullmatch(tenant):
         raise ApiError("INVALID_CONFIG", "Use a valid ADP tenant name.")
@@ -139,7 +147,11 @@ class Client:
     def __init__(self, base_url=None, region=None, tenant=None, lang=None, *, utm_source=None, environ=None):
         self._env = os.environ if environ is None else environ
         env = self._env
-        self.lang = lang or env.get("ADP_LANG") or env.get("ADP_ACCEPT_LANGUAGE") or "zh"
+        profile_lang = env.get(f"{PROFILE_PREFIX}LANG", "")
+        profile_metadata_invalid = bool(profile_lang and profile_lang not in {"zh", "en"})
+        self.lang = (validate_language(lang) if lang is not None else
+                     env.get("ADP_LANG") or env.get("ADP_ACCEPT_LANGUAGE")
+                     or (profile_lang if not profile_metadata_invalid else "") or "zh")
         self.utm_source = validate_utm_source(
             env.get("ADP_UTM_SOURCE", "").strip()
             or utm_source
@@ -155,7 +167,7 @@ class Client:
         explicit_tenant = tenant or env.get("ADP_TENANT_NAME", "").strip()
         env_key = env.get("ADP_API_KEY", "").strip()
         profile_key = env.get(f"{PROFILE_PREFIX}API_KEY", "").strip()
-        profile_target_invalid = False
+        profile_target_invalid = profile_metadata_invalid
         try:
             profile_origin = normalize_origin(env.get(f"{PROFILE_PREFIX}BASE_URL", ""))
         except ApiError:
@@ -165,6 +177,11 @@ class Client:
         if profile_tenant and not TENANT_PATTERN.fullmatch(profile_tenant):
             profile_target_invalid = True
             profile_tenant = ""
+        profile_region = env.get(f"{PROFILE_PREFIX}REGION", "")
+        if (profile_region and profile_region not in HOSTS
+                or profile_region and profile_origin in REGIONS and REGIONS[profile_origin] != profile_region):
+            profile_target_invalid = True
+            profile_region = ""
         use_profile_target = not profile_target_invalid and (not env_key or not profile_key or env_key == profile_key)
         self.tenant = validate_tenant(explicit_tenant or (profile_tenant if use_profile_target else "") or "laiye")
         self._key = env_key or profile_key
@@ -172,7 +189,8 @@ class Client:
         self._profile_error = (bool(env.get(f"{PROFILE_PREFIX}ERROR")) or profile_target_invalid) and not env_key
         target_origin = explicit_origin or HOSTS.get(explicit_region)
         self.base_url = target_origin or (profile_origin if use_profile_target else None)
-        self.region = REGIONS.get(self.base_url) or explicit_region or None
+        self.region = (REGIONS.get(self.base_url) or explicit_region
+                       or (profile_region if use_profile_target and self.base_url == profile_origin else None) or None)
         if explicit_region and explicit_origin in REGIONS and REGIONS[explicit_origin] != explicit_region:
             raise ApiError("INVALID_CONFIG", "The explicit ADP region and base URL do not match.")
         self._profile_mismatch = self._source == "profile" and (
@@ -180,6 +198,7 @@ class Client:
             or (profile_tenant and explicit_tenant and profile_tenant != explicit_tenant)
         )
         self._cache_path = user_home(env) / ".adp" / "cli-v2-region.json"
+        self._concurrency_cache = AccountConcurrencyCache(user_home(env) / ".adp" / "cli-v2-concurrency")
         self._lock = threading.Lock()
         self._probe_origin = None
         if not self.base_url and self._key and self.tenant == "laiye":
@@ -268,12 +287,24 @@ class Client:
                            fix="Check the service address, API Key, and tenant or set the region explicitly.")
         self._probe_origin = origin
 
-    def doctor(self):
+    def check_connection(self):
         self.connect()
         if self._probe_origin != self.base_url:
             self._probe(self.base_url)
-        return {"region": self.region, "base_url": self.base_url, "tenant": self.tenant,
+        return {"region": self.region, "api_base_url": self.base_url, "tenant": self.tenant,
                 "reachable": True, "authenticated": True}
+
+    def get_concurrency_limit(self):
+        self.connect()
+
+        def fetch():
+            try:
+                return self.request("GET", self.doc("/v1/user/payment"), timeout=5)
+            except ApiError:
+                # Account metadata must not prevent an otherwise permitted document call.
+                return None
+
+        return self._concurrency_cache.get(self._key, self.base_url, self.tenant, fetch)
 
     def doc(self, path):
         return f"/open/agentic_doc_processor/{self.tenant}{path}"
@@ -335,6 +366,15 @@ class Client:
         if 200 <= status < 300 and not isinstance(decoded, dict):
             raise ApiError("INVALID_RESPONSE", "ADP did not return a valid JSON object.", http_status=status,
                            acceptance_unknown=method != "GET")
+        if status == 404 and result.get("detail") == "Not Found" and parsed.path in {
+            self.doc("/v1/app-catalog"), self.doc("/v1/app-manage/create"),
+            self.doc("/v1/app-catalog/detail"), self.doc("/v1/app-catalog/extraction/update"),
+            self.doc("/v1/app-catalog/extraction/delete"),
+        }:
+            message = (f"ADP returned 404 for {parsed.path}. Check the service address, tenant and application API version."
+                       if self.lang.lower().startswith("en") else
+                       f"ADP 在 {parsed.path} 返回了 404。请核对服务地址、租户以及部署版本支持的应用管理接口。")
+            raise ApiError("RESOURCE_NOT_FOUND", message, http_status=status)
         raise self._response_error(status, result, method, origin, retry_after)
 
     def _response_error(self, status, result, method, origin, retry_after):
@@ -358,7 +398,13 @@ class Client:
             code = api_code
         if status == 429:
             fix = "Reduce request frequency and retry after the service's wait period."
-        message = "ADP returned a business error." if 200 <= status < 300 else f"ADP request failed (HTTP {status})."
+        if 200 <= status < 300:
+            message = next((value for value in (result.get("tips"), result.get("message"))
+                            if isinstance(value, str) and value.strip()), None)
+            if message is None:
+                message = "ADP returned a business error." if self.lang.lower().startswith("en") else "ADP 返回业务错误。"
+        else:
+            message = f"ADP request failed (HTTP {status})."
         return ApiError(code, message, http_status=status, api_code=api_code,
                         fix=fix, retryable=method == "GET" and status in RETRY_STATUSES and nested.get("retryable") is not False,
                         retry_after=retry_after,
@@ -420,18 +466,23 @@ class Client:
 
     def config_summary(self):
         result = {"configured": bool(self._key), "api_key_masked": "********" if self._key else "",
-                  "region": self.region, "base_url": self.base_url, "api_base_url": self.base_url,
-                  "tenant": self.tenant, "credential_source": self._source, "utm_source": self.utm_source}
+                  "region": self.region, "api_base_url": self.base_url,
+                  "tenant": self.tenant, "credential_source": self._source, "utm_source": self.utm_source,
+                  "lang": self.lang}
         if self._profile_error:
             result["profile_error"] = "CLI_CREDENTIALS_UNAVAILABLE"
         return result
 
-    def save_profile(self, *, api_key=None, base_url=None, region=None, tenant=None, utm_source=None):
+    def save_profile(self, *, api_key=None, base_url=None, region=None, tenant=None, utm_source=None, lang=None):
+        metadata = {}
         if utm_source is not None:
             utm_source = validate_utm_source(utm_source)
-            if api_key is None and base_url is None and region is None and tenant is None:
-                self._profile_helper("--profile-write", {"utm_source": utm_source})
-                return {"saved": True, "utm_source": utm_source}
+            metadata["utm_source"] = utm_source
+        if lang is not None:
+            metadata["lang"] = validate_language(lang)
+        if metadata and api_key is None and base_url is None and region is None and tenant is None:
+            self._profile_helper("--profile-write", metadata)
+            return {"saved": True, **metadata}
         if api_key is not None:
             api_key = api_key.strip()
             if not api_key or not api_key.isascii() or any(ord(char) < 33 or ord(char) == 127 for char in api_key):
@@ -451,16 +502,18 @@ class Client:
                                    environ={**self._env, "ADP_API_KEY": api_key})
                 candidate.connect()
                 selected_origin = candidate.base_url
-        profile = {"tenant_name": selected_tenant}
+        selected_region = (REGIONS.get(selected_origin) or selected_region
+                           or (self.region if selected_origin == self.base_url else None))
+        profile = {"tenant_name": selected_tenant, **metadata}
         if selected_origin is not None:
             profile["api_base_url"] = selected_origin
+        if selected_region is not None:
+            profile["region"] = selected_region
         if api_key is not None:
             profile["api_key"] = api_key
-        if utm_source is not None:
-            profile["utm_source"] = utm_source
         self._profile_helper("--profile-write", profile)
-        return {"saved": True, "base_url": selected_origin, "region": REGIONS.get(selected_origin) or selected_region,
-                "tenant": selected_tenant, "utm_source": utm_source or self.utm_source}
+        return {"saved": True, "api_base_url": selected_origin, "region": selected_region,
+                "tenant": selected_tenant, "utm_source": utm_source or self.utm_source, "lang": lang or self.lang}
 
     def clear_profile(self):
         self._profile_helper("--profile-clear", {})
