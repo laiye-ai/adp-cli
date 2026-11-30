@@ -137,7 +137,6 @@ def document_input(parser, lang="zh"):
                                                                            "Local files, directories or HTTP(S) URLs. Each file is processed separately."))
     parser.add_argument("--input-list", metavar="FILE", help=_label(lang, "从 UTF-8 文件逐行读取输入，也可用 - 读取标准输入。",
                                                                      "Read one input per line from a UTF-8 file or use - for stdin."))
-    parser.add_argument("--base64", dest="legacy_base64", help=argparse.SUPPRESS)
     parser.add_argument("--legacy-url-input", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--file-name", help=argparse.SUPPRESS)
     wait_flags(parser, lang)

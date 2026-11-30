@@ -21,7 +21,7 @@ GROUPS = (
     ("help", "帮助", "Help"),
 )
 
-INPUTS = {"inputs", "base64_inputs", "input_list", "file_name", "input", "file", "task_ref", "task_ids", "parse_task_id"}
+INPUTS = {"inputs", "input_list", "file_name", "input", "file", "task_ref", "task_ids", "parse_task_id"}
 EXECUTION = {"async_mode", "no_wait", "wait_timeout", "timeout", "watch", "retry"}
 FILTERS = {"type", "source", "name", "document_type", "with_output_schema", "offset", "limit", "page", "page_size", "start_time", "end_time"}
 OUTPUT = {"json", "export", "quiet"}

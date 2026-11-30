@@ -140,12 +140,11 @@ adp parse ./contract.pdf --json
 adp extract ./invoice.pdf --app overseas-invoice --json
 ```
 
-也可沿用按输入方式组织的子命令。`local` 接收本地文件或目录；`url` 接收文件地址或每行一个 URL 的 UTF-8 清单；`base64` 接收一份或多份文件内容。
+也可沿用按输入方式组织的子命令。`local` 接收本地文件或目录；`url` 接收文件地址或每行一个 URL 的 UTF-8 清单。使用 `--input-list -` 可从标准输入读取文件清单。
 
 ```sh
 adp parse local ./contract.pdf --json
 adp extract url ./invoice-urls.txt --app overseas-invoice --json
-adp parse base64 BASE64_CONTENT --file-name report.pdf --json
 ```
 
 任务操作放在对应的业务组下。`adp parse query`、`adp extract query` 和 `adp classify query` 查询各自的任务，添加 `--watch` 持续等待；`cancel` 取消尚未被领取的文档任务。

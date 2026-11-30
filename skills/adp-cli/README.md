@@ -1,6 +1,6 @@
 # ADP CLI guide
 
-Use ADP CLI v2 from a terminal. Pass a local path or accessible HTTP(S) URL directly to the command. The CLI uploads local files. The explicit input forms are `local PATH`, `url URL_OR_LIST` and `base64 CONTENT...` within each document group. Use `--json` on business commands for structured results and `adp <command> --help` for supported options. Use the saved credentials or the `ADP_API_KEY` environment variable.
+Use ADP CLI v2 from a terminal. Pass a local path or accessible HTTP(S) URL directly to the command. The CLI uploads local files. The explicit input forms are `local PATH` and `url URL_OR_LIST` within each document group. Use `--input-list -` to read a file list from stdin. Use `--json` on business commands for structured results and `adp <command> --help` for supported options. Use the saved credentials or the `ADP_API_KEY` environment variable.
 
 Run `adp skills show extract` to read one topic with its command help. Use `adp schema` for the installed command tree and option descriptions in the configured region. Use `adp schema apps create` when only one command is needed. Command discovery and guide reading work offline. Save the region, service URL, tenant, and language with `adp config set`; business and discovery commands use those settings without connection flags. Each command's `--help` groups options by purpose. `--json` controls the output of the current invocation and remains available on business commands. [Connection settings](references/connection.md)
 

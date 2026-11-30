@@ -30,26 +30,12 @@ def attach(parser, kind, common, positive, lang="zh"):
     inputs = (("run", tr("提交同一笔业务的材料。", "Submit materials for one business case.")),) if kind == "workflow" else (
         ("local", tr("处理本地文件、目录或直接传入的文件地址。", "Process local files, directories or file URLs.")),
         ("url", tr("处理文件地址，或从 UTF-8 地址清单读取。", "Process a file URL or a UTF-8 list of URLs.")),
-        ("base64", tr("处理一份或多份 Base64 文件内容。", "Process one or more Base64-encoded files.")),
     )
     for name, summary in inputs:
         child = actions.add_parser(name, parents=[copy.deepcopy(processing)], add_help=False,
                                    help=summary, description=processing.description, allow_abbrev=False)
         if name == "url":
             child.set_defaults(legacy_url_input=True)
-        if name == "base64":
-            for action in list(child._actions):
-                if action.dest in {"input_list", "parse_task_id"}:
-                    _remove_argument(child, action)
-            positional = next(action for action in child._actions if action.dest == "inputs")
-            _remove_argument(child, positional)
-            child.add_argument("base64_inputs", nargs="+", metavar="BASE64",
-                               help=tr("每个值表示一份文件；用 - 从标准输入读取一份 Base64 内容。",
-                                       "One encoded file per value; use - to read one Base64 document from stdin."))
-            filename = child._option_string_actions["--file-name"]
-            if filename.help == argparse.SUPPRESS:
-                filename.help = tr("文件名，建议包含扩展名。", "Filename including an extension.")
-
     task_actions = ("query",) if kind == "workflow" else ("query", "cancel")
     for action in task_actions:
         query = action == "query"
@@ -104,6 +90,10 @@ def normalize(parser, argv):
         if option is None:
             break
         current += 2 if option.nargs != 0 and "=" not in token else 1
+    if (argv[index] in {"parse", "extract", "classify"}
+            and current < len(argv) and argv[current] == "base64"):
+        group.error("请改用本地文件、目录或 HTTP(S) URL。" if getattr(group, "help_language", "en") == "zh"
+                    else "Use a local file, directory or HTTP(S) URL instead.")
     if current < len(argv) and argv[current] in actions.choices:
         return [*argv[:start], argv[current], *argv[start:current], *argv[current + 1:]]
     if start < len(argv):

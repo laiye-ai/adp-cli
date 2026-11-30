@@ -155,25 +155,27 @@ class V1TaskContractTest(TestCase):
         self.assertTrue(item["error"]["acceptance_unknown"])
         self.assertEqual(self.client.request.call_count, 1)
 
-    def test_multi_base64_is_one_request_per_input_with_preserved_names(self):
-        result = self.run_command("parse", "base64", "YQ==", "Yg==", "--file-name", "invoice.pdf")
+    def test_multiple_urls_are_one_request_per_input_with_preserved_names(self):
+        urls = ("https://example.test/one.pdf", "https://example.test/two.pdf")
+        result = self.run_command("parse", "url", *urls)
         self.assertEqual(result["status"], "succeeded")
         bodies = [call.args[2] for call in self.client.request.call_args_list]
-        self.assertEqual([body["file_base64"] for body in bodies], ["YQ==", "Yg=="])
-        self.assertEqual([body["file_name"] for body in bodies], ["invoice_1.pdf", "invoice_2.pdf"])
-        self.assertEqual([entry["input"] for entry in result["files"]], ["invoice_1.pdf", "invoice_2.pdf"])
-        self.assertNotIn("YQ==", json.dumps(result))
+        self.assertEqual([body["file_url"] for body in bodies], list(urls))
+        self.assertEqual([body["file_name"] for body in bodies], ["one.pdf", "two.pdf"])
+        self.assertEqual([entry["input"] for entry in result["files"]], list(urls))
         self.client.upload.assert_not_called()
 
-    def test_multi_base64_async_keeps_each_task_reference_without_replaying(self):
-        result = self.run_command("extract", "base64", "YQ==", "Yg==", "--app-id", "custom", "--async", "--no-wait")
+    def test_multiple_urls_async_keep_each_task_reference_without_replaying(self):
+        urls = ("https://example.test/one.pdf", "https://example.test/two.pdf")
+        result = self.run_command("extract", "url", *urls, "--app-id", "custom", "--async", "--no-wait")
         self.assertEqual(result["status"], "pending")
-        self.assertEqual([item["input"] for item in result["files"]], ["document_1", "document_2"])
+        self.assertEqual([item["input"] for item in result["files"]], list(urls))
+        self.assertEqual([item["task_ref"] for item in result["files"]], [{"kind": "extract", "id": "created"}] * 2)
         self.assertEqual(self.client.request.call_count, 2)
         self.assertTrue(all(call.args[1].endswith("/extract/create/task") for call in self.client.request.call_args_list))
         self.client.upload.assert_not_called()
 
-    def test_base64_rejects_file_input_options_without_changing_other_input_forms(self):
+    def test_base64_is_removed_without_changing_other_input_forms(self):
         for region in ("cn", "global"):
             for language in ("zh", "en"):
                 parser = create_parser(region, language)
@@ -184,17 +186,22 @@ class V1TaskContractTest(TestCase):
                     if kind == "extract":
                         flags["--parse-task-id"] = "a" * 32
                     app = ["--app", "custom-app"] if kind in {"extract", "classify"} else []
-                    schema = catalogue(parser, region, (kind, "base64"))["command"]
-                    visible = {flag for option in schema["options"] for flag in option["flags"]}
+                    schema = catalogue(parser, region, (kind,))["command"]
+                    self.assertNotIn("base64", children)
+                    self.assertNotIn("base64", json.dumps(schema).lower())
+                    self.assertNotIn("base64", commands[kind].format_help().lower())
+                    for argv in ([kind, "base64", "YQ==", *app], [kind, "--base64", "YQ==", *app]):
+                        with self.subTest(region=region, language=language, argv=argv), self.assertRaises(ApiError) as error:
+                            execute(parser.parse_args(argv), self.client)
+                        self.assertEqual(error.exception.code, "INVALID_ARGUMENT")
+                    with self.assertRaises(ApiError):
+                        catalogue(parser, region, (kind, "base64"))
                     for flag, value in flags.items():
                         with self.subTest(region=region, language=language, kind=kind, flag=flag):
-                            self.assertNotIn(flag, children["base64"].format_help())
-                            self.assertNotIn(flag, visible)
-                            self.assertNotIn(flag, children["base64"]._option_string_actions)
-                            with self.assertRaises(ApiError) as error:
-                                parser.parse_args([kind, "base64", "YQ==", *app, flag, value])
-                            self.assertEqual(error.exception.code, "INVALID_ARGUMENT")
                             for form in ([], ["local"], ["url"]):
                                 args = parser.parse_args([kind, *form, *app, flag, value])
                                 self.assertEqual(args.operation, form[0] if form else "local")
                                 self.assertEqual(getattr(args, flag[2:].replace("-", "_")), value)
+        self.client.connect.assert_not_called()
+        self.client.upload.assert_not_called()
+        self.client.request.assert_not_called()

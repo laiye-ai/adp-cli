@@ -118,15 +118,16 @@ class MCPAlignmentTest(unittest.TestCase):
         self.invoke("extract", self.url, "--fields", '[{"name":"Total","prompt":null}]')
         self.assertIsNone(self.business_calls()[0].args[2]["fields"][0]["prompt"])
 
-    def test_one_off_base64_uses_direct_file_object_without_upload(self):
-        result = self.invoke("extract", "base64", "YQ==", "Yg==", "--fields", self.fields)
+    def test_one_off_multiple_urls_use_direct_file_objects_without_upload(self):
+        urls = ("https://example.test/one.pdf", "https://example.test/two.pdf")
+        result = self.invoke("extract", "url", *urls, "--fields", self.fields)
         self.assertEqual(result["status"], "succeeded")
         calls = self.business_calls()
         self.assertEqual(len(calls), 2)
-        self.assertEqual({call.args[2]["file"]["base64"] for call in calls}, {"YQ==", "Yg=="})
+        self.assertEqual({call.args[2]["file"]["url"] for call in calls}, set(urls))
         for call in calls:
             self.assertTrue(call.args[1].endswith("/direct-fast"))
-            self.assertEqual(set(call.args[2]["file"]), {"base64"})
+            self.assertEqual(set(call.args[2]["file"]), {"url"})
             self.assertEqual(call.args[2]["fields"], json.loads(self.fields))
         self.client.upload.assert_not_called()
 

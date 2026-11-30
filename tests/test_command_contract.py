@@ -42,7 +42,7 @@ class CommandContractTest(unittest.TestCase):
                 self.assertNotIn("--app-id", flags)
                 self.assertIn(["--app", "--fields", "--fields-file"], extract["mutually_exclusive"])
                 self.assertFalse({"tasks", "task", "query", "commands"}.intersection(commands))
-                self.assertEqual(set(commands["parse"]["subcommands"]), {"local", "url", "base64", "query", "cancel"})
+                self.assertEqual(set(commands["parse"]["subcommands"]), {"local", "url", "query", "cancel"})
                 self.assertEqual(set(commands["apps"]["subcommands"]), {"list", "get", "create", "update", "delete"})
                 self.assertTrue(all(o["description"] for o in extract["options"]))
 

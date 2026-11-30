@@ -39,9 +39,9 @@ class ApplicationCommands(unittest.TestCase):
         self.assertEqual(self.client.request.call_args.kwargs["params"],
                          {"engine_type": "extract", "source": "preset", "document_type": "发票", "app_name": "海外",
                           "offset": 10, "limit": 40, "with_output_schema": "true"})
-        self.invoke("get", "my-id", "--config-version", "saved-v1", data={"app_id": "my-id"})
+        self.invoke("get", "my-id", data={"app_id": "my-id"})
         self.client.request.assert_called_with("GET", self.client.doc("/v1/app-catalog/detail"),
-                                               params={"app_id": "my-id", "config_version": "saved-v1"})
+                                               params={"app_id": "my-id"})
 
     def test_create_extraction_preserves_typed_configuration_and_false_options(self):
         cfg = {"extract_fields": [FIELD], "enable_field_value_translation": False, "enable_highlight": True}
@@ -59,27 +59,32 @@ class ApplicationCommands(unittest.TestCase):
             {"ai_function": 1426, "app_name": "Classify", "classify_types": [CATEGORY]}, timeout=300)
 
     def test_create_defaults_to_extraction(self):
-        receipt = {"app_name": "Invoice", "app_id": "new-id", "config_version": "initial", "ai_function": 1425}
+        receipt = {"app_name": "Invoice", "app_id": "new-id", "ai_function": 1425}
         self.invoke("create", "--name", "Invoice", "--config", "-", config=[FIELD], data=receipt)
         self.client.request.assert_called_once_with("POST", self.client.doc("/v1/app-manage/create"),
             {"app_name": "Invoice", "ai_function": 1425, "extract_fields": [FIELD]}, timeout=300)
 
-    def test_reference_version_requires_fields_before_http(self):
-        for change in (("--name", "New name"), ("--description", "New description")):
-            with self.subTest(change=change), self.assertRaises(ApiError) as failure:
-                self.invoke("update", "a", *change, "--config-version", "v1")
-            self.assertEqual(failure.exception.code, "INVALID_ARGUMENT")
-            self.assertIn("--config", failure.exception.message)
-        for version in ("", "   "):
-            with self.subTest(version=version), self.assertRaises(ApiError):
-                self.invoke("update", "a", "--config", "-", "--config-version", version, config=[FIELD])
+    def test_config_version_is_not_exposed_or_accepted(self):
+        from adp_cli.cli import create_parser
+        from adp_cli.discovery import catalogue
+
+        for region in ("cn", "global"):
+            for lang in ("zh", "en"):
+                parser = create_parser(region, lang)
+                for action in ("get", "update"):
+                    with self.subTest(region=region, lang=lang, action=action):
+                        command = catalogue(parser, region, ("apps", action))["command"]
+                        self.assertFalse(any("--config-version" in option.get("flags", []) for option in command["options"]))
+                        with self.assertRaises(ApiError) as failure:
+                            parser.parse_args(["apps", action, "a", "--config-version", "v1"])
+                        self.assertEqual(failure.exception.code, "INVALID_ARGUMENT")
         self.client.request.assert_not_called()
 
     def test_update_supports_legacy_keyless_fields_and_metadata_only(self):
         fields = [{"field_name": "Lines", "field_type": "table", "sub_fields": [{"field_name": "商品"}]}, FIELD]
-        self.invoke("update", "a", "--config", "-", "--config-version", "base", config=fields, data={"app_id": "a"})
+        self.invoke("update", "a", "--config", "-", config=fields, data={"app_id": "a"})
         self.client.request.assert_called_with("POST", self.client.doc("/v1/app-catalog/extraction/update"),
-                                               {"app_id": "a", "config_version": "base", "extract_fields": fields})
+                                               {"app_id": "a", "extract_fields": fields})
         self.invoke("update", "a", "--description", "", data={"app_id": "a", "config_version": None})
         self.client.request.assert_called_with("POST", self.client.doc("/v1/app-catalog/extraction/update"),
                                                {"app_id": "a", "description": ""})
@@ -100,7 +105,6 @@ class ApplicationCommands(unittest.TestCase):
             (("list", "--offset", "-1"), None, "--offset"),
             (("list", "--limit", "1001"), None, "--limit"),
             (("list", "--type", "parse", "--document-type", "发票"), None, "--document-type"),
-            (("update", "a", "--config-version", "v1"), None, "--config-version"),
             (create, [FIELD, table], "sub_fields[0].field_key"),
             (create, [{"field_name": "缺少类型"}], ".field_type"),
             (create, {"extract_fields": [FIELD], "ai_function": 1406}, "ai_function"),

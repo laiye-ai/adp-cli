@@ -26,7 +26,7 @@ def fixture_parser():
     parse.add_argument("--legacy", help=argparse.SUPPRESS)
     alternatives = parse.add_mutually_exclusive_group()
     alternatives.add_argument("--url", help="URL source.")
-    alternatives.add_argument("--base64", help="Base64 source.")
+    alternatives.add_argument("--input-list", help="Input list source.")
     parse.epilog = "adp parse report.pdf --mode fast_vlm\nadp parse query TASK_ID"
     actions = parse.add_subparsers(dest="action")
     query = actions.add_parser("query", parents=[common], help="Read the original task.")
@@ -61,7 +61,7 @@ class SchemaTest(unittest.TestCase):
         self.assertEqual(options["highlight"]["flags"], ["--highlight", "--no-highlight"])
         self.assertEqual(options["highlight"]["type"], "boolean")
         self.assertNotIn("default", options["highlight"])
-        self.assertIn(["--url", "--base64"], parse["mutually_exclusive"])
+        self.assertIn(["--url", "--input-list"], parse["mutually_exclusive"])
 
     def test_scoped_lookup_returns_full_command_and_global_options(self):
         schema = catalogue(fixture_parser(), "global", ("parse", "query"))

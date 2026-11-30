@@ -467,8 +467,7 @@ def _document_batch(sources, submit, args, client, *, wait):
                 result = {**result, **_await_task(client, result["task_ref"], time.monotonic() + timeout, result)}
         except ApiError as error:
             result = {"status": "failed", "error": _error(error)}
-        display_input = source.get("file_name") if isinstance(source, dict) else source
-        return {"index": index, **({"input": display_input} if display_input is not None else {}), **result}
+        return {"index": index, **({"input": source} if source is not None else {}), **result}
 
     results = _parallel(list(enumerate(sources)), process, client)
     return _batch(results)
@@ -519,10 +518,7 @@ def _fields(fields, lang="zh"):
 
 
 def _direct_extract(client, source, fields, timeout=None):
-    if isinstance(source, dict):
-        file = {"base64": source["file_base64"]}
-    else:
-        file = {"url": _file_info(source, client)["url"]}
+    file = {"url": _file_info(source, client)["url"]}
     envelope = client.request("POST", client.doc("/v1/app/doc/extract/direct-fast"),
                               {"file": file, "fields": fields}, timeout=timeout)
     data = _data(envelope, submitted=True)
@@ -621,21 +617,10 @@ def _documents(args, client):
     fields_file = getattr(args, "fields_file", None)
     parse_task_id = getattr(args, "parse_task_id", None)
     app = getattr(args, "app", None)
-    legacy_base64 = getattr(args, "base64", None) or getattr(args, "legacy_base64", None)
-    base64_inputs = list(getattr(args, "base64_inputs", None) or ())
-    if legacy_base64:
-        if base64_inputs:
-            raise _argument(_text(lang, "Base64 输入只能选择一种方式。", "Choose one Base64 input form."))
-        base64_inputs = [legacy_base64]
-    stdin_inputs = base64_inputs.count("-") + int(fields_file == "-") + int(getattr(args, "input_list", None) == "-")
+    stdin_inputs = int(fields_file == "-") + int(getattr(args, "input_list", None) == "-")
     if stdin_inputs > 1:
         raise _argument(_text(lang, "标准输入只能提供一种内容，请为字段配置或文件清单指定本地路径。",
                               "Use stdin for one input only. Supply a file path for field definitions or the input list."))
-    if "-" in base64_inputs:
-        content = sys.stdin.read().strip()
-        base64_inputs = [content if value == "-" else value for value in base64_inputs]
-    if any(not isinstance(value, str) or not value.strip() for value in base64_inputs):
-        raise _argument(_text(lang, "Base64 输入须为非空字符串。", "Each Base64 input must be a nonblank string."))
     sources = _inputs(args, lang)
     no_wait = getattr(args, "no_wait", False)
     asynchronous = getattr(args, "async_mode", False) or no_wait
@@ -645,13 +630,6 @@ def _documents(args, client):
     filename = getattr(args, "file_name", None) or None
     if kind == "parse" and app not in (None, PARSE_APP_ID):
         raise _argument(_text(lang, "parse 使用内置解析能力，请移除 --app-id。", "parse uses the built-in parsing capability. Omit --app-id."))
-    if base64_inputs:
-        if sources:
-            raise _argument(_text(lang, "Base64 与其他文件输入二选一。", "Use either Base64 or other file inputs."))
-        base_name = Path(filename or "document")
-        sources = [{"file_base64": value, "file_name": (filename or "document") if len(base64_inputs) == 1
-                    else f"{base_name.stem}_{index + 1}{base_name.suffix}"}
-                   for index, value in enumerate(base64_inputs)]
     pages = _pages(getattr(args, "pages", None), lang)
     options = {}
     if kind == "extract":
@@ -692,7 +670,7 @@ def _documents(args, client):
     if kind in ("classify", "extract") and (not isinstance(app, str) or not app.strip()):
         raise _argument(_text(lang, "请使用 --app 提供应用 ID。", "Provide an application ID with --app."))
     if parse_task_id:
-        if sources or base64_inputs or kind != "extract":
+        if sources or kind != "extract":
             raise _argument(_text(lang, "--parse-task-id 与文件输入二选一，用于标准版自定义抽取。",
                                   "Use either --parse-task-id or file inputs with a standard custom extraction app."))
         if not re.fullmatch(r"[0-9a-fA-F]{32}", parse_task_id):
@@ -733,8 +711,6 @@ def _documents(args, client):
                                       "Native Markdown has only page 1. Omit --pages or use --pages 1."))
         if parse_task_id:
             source_fields = {"file_url": f"jobid://{parse_task_id}"}
-        elif isinstance(source, dict):
-            source_fields = source
         else:
             source_fields = _document_payload(source, client, filename)
         body = {"app_id": app_id, **source_fields, **options}

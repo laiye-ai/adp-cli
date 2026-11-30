@@ -30,13 +30,6 @@ def register(add, common, lang="zh"):
         parser.add_argument("app_id", metavar="APP_ID",
                             help=t("apps list 或 apps create 返回的应用 ID。", "Application ID returned by apps list or apps create."))
 
-    def version(parser, *, updating=False):
-        parser.add_argument("--config-version", metavar="VERSION",
-                            help=t("仅与 --config 一起使用，指定修改抽取字段时的参考配置版本。",
-                                   "Use only with --config to select the reference version for extraction field updates.") if updating else
-                                 t("指定自定义抽取应用的配置版本；省略读取最新保存配置。预置或其他类型应用请省略。",
-                                   "Select a custom extraction app configuration version. Omit for the latest saved configuration, or when reading presets or other app types."))
-
     listing = action("list", "分页查询可访问的抽取、解析和分类应用。", "List accessible extraction, parsing and classification apps.",
                      "adp apps list --type extract --source preset --document-type invoice --json")
     listing.add_argument("--type", choices=("extract", "parse", "classify"),
@@ -49,11 +42,10 @@ def register(add, common, lang="zh"):
                          help=t("附带可用的输出字段定义。", "Include available output field definitions."))
     listing.add_argument("--offset", type=int, default=0, help=t("跳过的条数，从 0 开始。", "Number of entries to skip, starting at 0."))
     listing.add_argument("--limit", type=int, default=20, help=t("每页 1 至 1000 条，默认 20 条。", "Page size, 1–1000. Defaults to 20."))
-    detail = action("get", "确认应用详细配置，读取名称、描述、抽取字段、字段类型、取值提示词、配置版本和解析模式等。",
-                    "Inspect application details including its name, description, extraction fields, field types, prompts, configuration version and parsing mode.",
+    detail = action("get", "确认应用当前保存的配置，读取名称、描述、抽取字段、字段类型、取值提示词和解析模式等。",
+                    "Inspect an app's currently saved configuration, including its name, description, extraction fields, field types, prompts and parsing mode.",
                     "adp apps get APP_ID --json")
     app_id(detail)
-    version(detail)
 
     create = action("create", "保存可复用的自定义高速抽取或分类应用。", "Create a reusable custom high-speed extraction or classification app.",
                     'adp apps create --name "Invoice" --config fields.json --json')
@@ -68,9 +60,8 @@ def register(add, common, lang="zh"):
                         help=t("创建请求超时，1 至 900 秒，默认 300 秒。", "Creation request timeout, 1–900 seconds. Defaults to 300."))
 
     update = action("update", "修改有权管理的自定义抽取应用。可单独修改名称或说明；修改字段前用 apps get 取得完整字段，保留原有字段后提交。", "Update an editable custom extraction app. Change its name or description independently; for field updates, read the full configuration with apps get and submit the fields to retain.",
-                    'adp apps update APP_ID --config fields.json --config-version VERSION --json')
+                    'adp apps update APP_ID --config fields.json --json')
     app_id(update)
-    version(update, updating=True)
     update.add_argument("--name", help=t("修改应用名称，省略则保留。", "Change the application name. Omit to retain it."))
     update.add_argument("--description", help=t("修改描述。空字符串清除描述。", "Change the description. An empty string clears it."))
     update.add_argument("--config", metavar="FILE",
@@ -280,19 +271,11 @@ def _execute(args, client, lang, english):
             _invalid_receipt(action, english)
     elif action == "get":
         params = {"app_id": app_id}
-        if args.config_version:
-            params["config_version"] = args.config_version
         data = _data(client.request("GET", client.doc(CATALOG + "/detail"), params=params))
         if data.get("app_id") != app_id:
             _invalid_receipt(action, english)
     elif action in ("create", "update"):
         create = action == "create"
-        if not create and args.config_version is not None:
-            if args.config is None:
-                _invalid("--config-version", "仅修改抽取字段时使用，请同时提供 --config；只改名称或说明时省略",
-                         "use only with --config when updating extraction fields; omit for name or description changes")
-            if not args.config_version.strip():
-                _invalid("--config-version", "请提供非空配置版本", "provide a nonblank configuration version")
         body = {}
         if args.name is not None:
             body["app_name"] = _text(args.name, "--name", 50)
@@ -310,7 +293,7 @@ def _execute(args, client, lang, english):
             body["ai_function"] = 1425 if args.type == "extract" else 1426
             data = _data(client.request("POST", client.doc("/v1/app-manage/create"), body, timeout=args.timeout), submitted=True)
             if (data.get("ai_function", 1425) != body["ai_function"]
-                    or any(not isinstance(data.get(key), str) or not data[key].strip() for key in ("app_id", "app_name", "config_version"))
+                    or any(not isinstance(data.get(key), str) or not data[key].strip() for key in ("app_id", "app_name"))
                     or (args.type == "classify" and not isinstance(data.get("classify_types"), list))):
                 _invalid_receipt(action, english)
             if args.type == "classify":
@@ -323,8 +306,6 @@ def _execute(args, client, lang, english):
                 _invalid("apps update", "请提供 --name、--description 或 --config 中至少一项",
                          "provide --name, --description or --config")
             body["app_id"] = app_id
-            if args.config_version:
-                body["config_version"] = args.config_version
             data = _data(client.request("POST", client.doc(CATALOG + "/extraction/update"), body), submitted=True)
             if data.get("app_id") != app_id:
                 _invalid_receipt(action, english)

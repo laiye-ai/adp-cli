@@ -32,10 +32,10 @@ def register(add, document_input, region, lang="zh"):
         parser.epilog = text("示例", "Examples") + "\n  " + "\n  ".join(examples)
         if name in {"parse", "extract", "classify"}:
             parser._option_string_actions["--file-name"].help = text(
-                "可选文件名。使用 Base64 或无法从下载地址判断文件名时，建议提供含扩展名的名称。"
+                "可选文件名。无法从下载地址判断文件名时，建议提供含扩展名的名称。"
                 if name != "extract" else
                 "按 --app 抽取时可选，建议包含扩展名。一次性字段抽取请省略。",
-                "Optional filename including an extension for Base64 content or URLs without an inferable filename."
+                "Optional filename including an extension for URLs without an inferable filename."
                 if name != "extract" else
                 "Optional filename including an extension for app extraction. Omit for one-off fields.")
         return parser

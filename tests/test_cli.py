@@ -1,5 +1,4 @@
 import json
-import base64
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -444,7 +443,6 @@ process.on("exit", () => fs.writeFileSync(process.env.ADP_LAUNCH_TEST_TRACE, JSO
         for argv, expected, suffix in (
             (("parse", url), 0, "/recognize"),
             (("parse", "url", url), 0, "/recognize"),
-            (("parse", "base64", "YQ=="), 0, "/recognize"),
             (("parse", "local", "one.png"), 0, "/recognize"),
             (("parse", url, "--highlight"), 1, "/recognize"),
             (("parse", url, "--highlight=true"), 1, "/recognize"),
@@ -883,33 +881,68 @@ process.on("exit", () => fs.writeFileSync(process.env.ADP_LAUNCH_TEST_TRACE, JSO
                 self.assertTrue(request_path(requests[0]).endswith("/app/doc/extract/direct-fast"))
                 self.assertEqual(json.loads(requests[0][3]), {"file": {"url": file_url}, "fields": fields})
 
-    def test_large_base64_stdin_uses_direct_fields_without_file_upload(self):
-        encoded = base64.b64encode(b"synthetic invoice content\n" * 10000).decode("ascii")
-        self.assertGreater(len(encoded), 32768)
+    def test_large_input_list_stdin_uses_direct_fields_without_file_upload(self):
+        file_url = "https://example.test/invoice.pdf"
+        content = (file_url + "\n") * 10000
+        self.assertGreater(len(content), 32768)
         requests = self.serve(lambda method, path, body: (200, {
             "code": "success", "data": {"extraction_result": [{"name": "Total"}]},
         }))
         fields = [{"name": "Total"}]
-        code, result = self.invoke("extract", "base64", "-", "--fields", json.dumps(fields), stdin=encoded + "\n")
+        code, result = self.invoke("extract", "--input-list", "-", "--fields", json.dumps(fields), stdin=content)
         self.assertEqual(code, 0, result)
         self.assertEqual(len(requests), 1)
         self.assertEqual(requests[0][0], "POST")
         self.assertTrue(request_path(requests[0]).endswith("/app/doc/extract/direct-fast"))
-        self.assertEqual(json.loads(requests[0][3]), {"file": {"base64": encoded}, "fields": fields})
-        self.assertNotIn(encoded, json.dumps(result))
+        self.assertEqual(json.loads(requests[0][3]), {"file": {"url": file_url}, "fields": fields})
 
-    def test_base64_stdin_rejects_empty_or_competing_stdin_sources(self):
+    def test_fields_file_stdin_remains_supported(self):
+        requests = self.serve(lambda *_: (200, {"code": "success", "data": {"extraction_result": []}}))
+        fields = [{"name": "Total"}]
+        code, result = self.invoke("extract", "https://example.test/invoice.pdf", "--fields-file", "-",
+                                   stdin=json.dumps(fields))
+        self.assertEqual(code, 0, result)
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(json.loads(requests[0][3]), {"file": {"url": "https://example.test/invoice.pdf"}, "fields": fields})
+
+    def test_input_list_and_fields_file_cannot_share_stdin(self):
         requests = self.serve(lambda method, path, body: (500, {}))
-        for argv, stdin in (
-            (("extract", "base64", "-", "--fields", '[{"name":"Total"}]'), " \n"),
-            (("extract", "base64", "-", "--fields-file", "-"), '[{"name":"Total"}]'),
-            (("extract", "base64", "-", "--app", "custom-app", "--input-list", "-"), "YQ=="),
-        ):
+        for argv in (("extract", "--input-list", "-", "--fields-file", "-"),
+                     ("extract", "https://example.test/invoice.pdf", "--input-list", "-", "--fields-file", "-")):
             with self.subTest(argv=argv):
-                code, result = self.invoke(*argv, stdin=stdin)
+                code, result = self.invoke(*argv, stdin='[{"name":"Total"}]')
                 self.assertEqual(code, 2, result)
                 self.assertEqual(result["error"]["code"], "INVALID_ARGUMENT")
                 self.assertEqual(requests, [])
+
+    def test_base64_input_forms_reject_before_any_upload_or_http(self):
+        requests = self.serve(lambda *_: (500, {}))
+        self.env["ADP_REGION"] = "cn"
+        for kind in ("parse", "extract", "classify"):
+            app = ("--app", "custom-app") if kind != "parse" else ()
+            for argv in ((kind, "base64", "-", *app), (kind, "--base64", "YQ==", *app),
+                         (kind, "local", "input.pdf", "--base64", "YQ==", *app),
+                         (kind, "url", "https://example.test/invoice.pdf", "--base64", "YQ==", *app)):
+                with self.subTest(argv=argv):
+                    code, result = self.invoke(*argv, stdin="YQ==")
+                    self.assertEqual(code, 2, result)
+                    self.assertEqual(result["error"]["code"], "INVALID_ARGUMENT")
+                    self.assertEqual(requests, [])
+
+    def test_explicit_local_path_named_base64_is_still_a_document(self):
+        def respond(method, path, body):
+            if path.endswith("/files/upload"):
+                return 200, {"code": "success", "data": {"download_url": "https://example.test/fixture.pdf"}}
+            return 200, {"code": "success", "data": {"status": 4, "doc_recognize_result": []}}
+
+        requests = self.serve(respond)
+        (self.directory / "base64").write_bytes(b"%PDF-1.4\nfixture")
+        for argv in (("parse", "./base64"), ("parse", "local", "base64")):
+            with self.subTest(argv=argv):
+                requests.clear()
+                code, result = self.invoke(*argv)
+                self.assertEqual(code, 0, result)
+                self.assertEqual([request[0] for request in requests], ["POST", "POST"])
 
     def test_extract_requires_explicit_application_or_fields_before_upload(self):
         requests = self.serve(lambda method, path, body: (500, {}))

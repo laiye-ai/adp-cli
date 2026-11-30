@@ -31,20 +31,11 @@ A one-off field file is a UTF-8 JSON array. Provide 1–20 fields in the desired
 
 ```sh
 adp extract ./agreement.pdf --fields '[{"name":"Contract number"},{"name":"Total amount","prompt":"Return the total including tax"}]' --json
-adp extract base64 BASE64_CONTENT --fields-file ./fields.json --json
 ```
 
-Use `base64 -` to read encoded content from stdin. This avoids the command-line length limit for large Base64 documents. Keep the field definitions in a file when stdin carries the document.
+Use `--fields-file -` to read the field-definition JSON array from stdin. Provide the document as a local file or URL, and use stdin for one input only.
 
-```sh
-base64 < ./invoice.pdf | adp extract base64 - --fields-file ./fields.json --json
-```
-
-```powershell
-[Convert]::ToBase64String([IO.File]::ReadAllBytes('invoice.pdf')) | adp.cmd extract base64 - --fields-file fields.json --json
-```
-
-The fields path accepts local files, URLs or Base64 content. It supports synchronous processing. Omit `--file-name`, `--pages`, `--parse-task-id`, asynchronous flags and app-specific configuration switches on this path. A file name is available for app-based extraction when the service needs a filename or extension.
+The fields path accepts local files or URLs. It supports synchronous processing. Omit `--file-name`, `--pages`, `--parse-task-id`, asynchronous flags and app-specific configuration switches on this path. For app-based extraction, `--file-name` supplies a filename including an extension when it cannot be inferred from the URL.
 
 ## App-based options
 
