@@ -59,9 +59,9 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          npm pack --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/pack.json"
-          jq -e --arg version "$VERSION" '.[0] | .name == "@laiye-adp/cli" and .version == $version' "$RUNNER_TEMP/pack.json"
-          archive="$RUNNER_TEMP/$(jq -r '.[0].filename' "$RUNNER_TEMP/pack.json")"
+          npm pack --json --pack-destination "$RUNNER_TEMP" | jq -e 'first(.[])' > "$RUNNER_TEMP/pack.json"
+          jq -e --arg version "$VERSION" '.name == "@laiye-adp/cli" and .version == $version' "$RUNNER_TEMP/pack.json"
+          archive="$RUNNER_TEMP/$(jq -r '.filename' "$RUNNER_TEMP/pack.json")"
           npm install --global --prefix "$RUNNER_TEMP/smoke" "$archive" --no-audit --no-fund
           test "$("$RUNNER_TEMP/smoke/bin/adp" version)" = "adp $VERSION"
           "$RUNNER_TEMP/smoke/bin/adp" skills show extract > /dev/null
@@ -76,11 +76,11 @@ jobs:
             "https://registry.npmjs.org/@laiye-adp%2fcli/$VERSION")
           case "$code" in
             404)
-              archive="$RUNNER_TEMP/$(jq -r '.[0].filename' "$RUNNER_TEMP/pack.json")"
+              archive="$RUNNER_TEMP/$(jq -r '.filename' "$RUNNER_TEMP/pack.json")"
               npm publish "$archive" --access public --tag "$DIST_TAG" --registry=https://registry.npmjs.org
               ;;
             200)
-              integrity=$(jq -r '.[0].integrity' "$RUNNER_TEMP/pack.json")
+              integrity=$(jq -r '.integrity' "$RUNNER_TEMP/pack.json")
               jq -e --arg integrity "$integrity" '.dist.integrity == $integrity' "$RUNNER_TEMP/registry.json" || {
                 echo "The registry already contains different package contents for $VERSION" >&2
                 exit 1
