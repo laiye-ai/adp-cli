@@ -100,15 +100,15 @@ An agent only needs the standalone `SKILL.md` and access to an installed CLI. It
 
 ### 1. Install the CLI
 
-Install Node.js 20 or later and Python 3.10 or later. Then install Laiye ADP CLI 2.0.0 using npm.
+Install Node.js 20 or later and Python 3.10 or later. Then install the current stable release using npm.
 
 ```sh
-npm install -g @laiye-adp/cli@2.0.0
+npm install -g @laiye-adp/cli
 adp version
 adp --help
 ```
 
-The version command should print `adp 2.0.0`.
+The version command prints the installed release, for example `adp 2.0.0`.
 
 On v2, `adp skills` works without an API key. Its first output line gives the absolute path to the bundled guide. Open the `README.md` in that directory in the same environment where you run the CLI, then follow the references for your task.
 
@@ -247,6 +247,10 @@ For more commands and regional preset keys, run `adp skills`. Use `adp skills sh
 | PowerShell blocks script execution | Use `npm.cmd` in place of `npm` and `adp.cmd` in place of `adp`. |
 | The CLI reports `PYTHON_UNAVAILABLE` | Install Python 3.10 or later and add it to `PATH`, or set `ADP_PYTHON` to the full executable path without arguments. |
 | The CLI does not recognize `skills` or `apps` | Run `adp version`. If it shows an older CLI after installation, use `where.exe adp` on Windows or `command -v adp` on macOS or Linux to check which installation your terminal is using. |
+
+## Publishing a release
+
+Push a version tag such as `v2.0.1` or `2.0.1` to publish that version of `@laiye-adp/cli` to npm and create its GitHub Release. The workflow takes the package version from the tag and runs the tests before publishing. Stable tags publish to `latest`. Prerelease tags such as `v2.1.0-beta.1` publish to `beta` and are marked as prereleases on GitHub.
 
 ## Support and contact
 

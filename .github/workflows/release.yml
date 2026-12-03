@@ -1,0 +1,112 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - '**'
+
+permissions: {}
+
+concurrency:
+  group: npm-release
+  queue: max
+
+jobs:
+  publish:
+    if: github.event.created && !github.event.deleted
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Set package version from Git tag
+        id: version
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Expected a version tag such as v2.0.1 or v2.1.0-beta.1" >&2
+            exit 1
+          fi
+          npm version "$version" --allow-same-version --no-git-tag-version --ignore-scripts
+          test "$(node -p 'require("./package.json").version')" = "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$version" == *-* ]]; then
+            echo "dist_tag=beta" >> "$GITHUB_OUTPUT"
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "dist_tag=latest" >> "$GITHUB_OUTPUT"
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - run: npm test
+
+      - name: Pack and verify the CLI
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          npm pack --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/pack.json"
+          jq -e --arg version "$VERSION" '.[0] | .name == "@laiye-adp/cli" and .version == $version' "$RUNNER_TEMP/pack.json"
+          archive="$RUNNER_TEMP/$(jq -r '.[0].filename' "$RUNNER_TEMP/pack.json")"
+          npm install --global --prefix "$RUNNER_TEMP/smoke" "$archive" --no-audit --no-fund
+          test "$("$RUNNER_TEMP/smoke/bin/adp" version)" = "adp $VERSION"
+          "$RUNNER_TEMP/smoke/bin/adp" skills show extract > /dev/null
+
+      - name: Publish to npm
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          DIST_TAG: ${{ steps.version.outputs.dist_tag }}
+        run: |
+          code=$(curl --silent --show-error --output "$RUNNER_TEMP/registry.json" --write-out '%{http_code}' \
+            "https://registry.npmjs.org/@laiye-adp%2fcli/$VERSION")
+          case "$code" in
+            404)
+              archive="$RUNNER_TEMP/$(jq -r '.[0].filename' "$RUNNER_TEMP/pack.json")"
+              npm publish "$archive" --access public --tag "$DIST_TAG" --registry=https://registry.npmjs.org
+              ;;
+            200)
+              integrity=$(jq -r '.[0].integrity' "$RUNNER_TEMP/pack.json")
+              jq -e --arg integrity "$integrity" '.dist.integrity == $integrity' "$RUNNER_TEMP/registry.json" || {
+                echo "The registry already contains different package contents for $VERSION" >&2
+                exit 1
+              }
+              ;;
+            *)
+              echo "Registry lookup failed (HTTP $code)" >&2
+              exit 1
+              ;;
+          esac
+
+  release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ needs.publish.outputs.prerelease }}
+        shell: bash
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            exit 0
+          fi
+          flags=(--verify-tag --generate-notes --title "$GITHUB_REF_NAME")
+          if [[ "$PRERELEASE" == true ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${flags[@]}"

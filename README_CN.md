@@ -96,15 +96,15 @@ adp-cli/
 
 ### 第一步：安装 CLI
 
-安装 Node.js 20 或更高版本和 Python 3.10 或更高版本，然后用 npm 安装来也 ADP CLI 2.0.0。
+安装 Node.js 20 或更高版本和 Python 3.10 或更高版本，然后用 npm 安装当前正式版。
 
 ```sh
-npm install -g @laiye-adp/cli@2.0.0
+npm install -g @laiye-adp/cli
 adp version
 adp --help
 ```
 
-执行 `adp version` 应显示 `adp 2.0.0`。
+执行 `adp version` 可以查看已安装的版本，例如 `adp 2.0.0`。
 
 `adp skills` 无需 API Key。它的第一行是内置指南的绝对目录；在执行 CLI 的同一环境打开其中的 `README.md`，再按任务读取参考文件。
 
@@ -244,6 +244,10 @@ adp parse cancel TASK_ID --json
 - **PowerShell 提示脚本执行受限**：可将安装命令中的 `npm` 换成 `npm.cmd`，将 `adp` 换成 `adp.cmd`。
 - **提示 `PYTHON_UNAVAILABLE`**：若所安装的 CLI 提示此错误，按提示准备 Python 3.10+ 并加入 `PATH`，或用 `ADP_PYTHON` 指定 Python 可执行文件的完整路径；变量值只写可执行文件路径，不带启动参数。
 - **提示不认识 `skills` 或 `apps`**：先运行 `adp version`。如果安装后仍显示旧版本，在 Windows 上用 `where.exe adp`，在 macOS 或 Linux 上用 `command -v adp` 查看终端实际调用的路径。
+
+## 发布新版本
+
+推送版本标签（例如 `v2.0.1` 或 `2.0.1`）后，工作流会用标签中的版本号打包 `@laiye-adp/cli`，运行测试，发布到 npm 并创建对应的 GitHub Release。正式版本发布到 `latest` 渠道。预发布标签（例如 `v2.1.0-beta.1`）发布到 `beta` 渠道，并在 GitHub 标为预发布版本。
 
 ## 💬 支持与联系我们
 

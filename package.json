@@ -2,6 +2,10 @@
   "name": "@laiye-adp/cli",
   "version": "2.0.0",
   "description": "ADP command-line tools for document parsing, extraction and classification",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/laiye-ai/adp-cli.git"
+  },
   "bin": {
     "adp": "bin/adp.cjs"
   },
@@ -18,7 +22,6 @@
     "test": "node bin/adp.cjs --help && python -m unittest discover -s tests"
   },
   "publishConfig": {
-    "tag": "latest",
     "access": "public"
   }
 }
