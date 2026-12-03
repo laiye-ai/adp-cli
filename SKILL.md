@@ -16,7 +16,7 @@ description: 当用户需要解析文档、抽取票据或自定义字段、识�
 3. 找不到 CLI 时，使用以下正式 npm 命令安装，再执行 `adp version`、`adp skills`。安装需要 Node.js 和 npm；其他运行条件按所安装版本的要求准备。
 
    ```sh
-   npm install -g @laiye-adp/agentic-doc-parse-and-extract-cli
+   npm install -g @laiye-adp/cli
    ```
 
 4. 版本不识别所需命令或缺少有效指南时，确认版本后通过同一 npm 命令升级并复查。若正式最新版仍未提供所需能力，说明需要发布兼容版本，不反复重装同一版本，不猜测旧版参数。

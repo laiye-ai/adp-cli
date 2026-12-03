@@ -139,7 +139,7 @@ def perform_update(target_version):
         try:
             target_key = version_key(target_version)
         except ValueError as exc:
-            raise ApiError("INVALID_ARGUMENT", "Enter an exact npm version, for example 2.0.0-beta.1.") from exc
+            raise ApiError("INVALID_ARGUMENT", "Enter an exact npm version, for example 2.0.0.") from exc
         if target_key < version_key(current_version):
             raise ApiError("UPDATE_DOWNGRADE_BLOCKED", "The requested version is older than the installed CLI.",
                            fix="Choose the installed version or a newer release.")

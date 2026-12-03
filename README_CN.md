@@ -96,19 +96,15 @@ adp-cli/
 
 ### 第一步：安装 CLI
 
-#### 使用 npm 正式包
-
-准备好 Node.js 和 npm，然后执行：
+安装 Node.js 20 或更高版本和 Python 3.10 或更高版本，然后用 npm 安装来也 ADP CLI 2.0.0。
 
 ```sh
-npm install -g @laiye-adp/agentic-doc-parse-and-extract-cli
+npm install -g @laiye-adp/cli@2.0.0
 adp version
 adp --help
 ```
 
-该命令安装 npm 的 `latest` 正式版。已使用新版 CLI 时，按下文通过 `adp update` 检查和升级，避免用旧的正式包覆盖较新的预览版本。
-
-> 当前发布状态：npm 正式版为 `1.11.0`，本仓库版本为 `2.0.0-beta.1`，尚未发布到 npm。正式版暂不支持本页下述的 `adp skills`、`adp apps` 及新版参数和命令示例。使用本 Skill 前，需要先发布包含这些能力的正式 CLI 包，再通过上面的 npm 命令安装或升级；仅添加 Skill 不会补齐 CLI 中缺少的命令。
+执行 `adp version` 应显示 `adp 2.0.0`。
 
 `adp skills` 无需 API Key。它的第一行是内置指南的绝对目录；在执行 CLI 的同一环境打开其中的 `README.md`，再按任务读取参考文件。
 
@@ -122,7 +118,7 @@ adp version
 
 `--check` 只检查可用更新；不带该选项时，才会安装检测到的新版本。没有更高版本时保留当前安装，不会因为 npm 上的版本较旧而降级。
 
-- 正式版本检查 `latest`；beta 版本同时检查 `beta` 和 `latest`，按版本顺序选择更新。例如，`2.0.0-beta.1` 可以升级到正式的 `2.0.0`，不会退回 `1.11.0`。升级到正式版后，后续只检查正式渠道。
+- `2.0.0` 通过 `latest` 渠道检查正式版更新。
 - 全局 npm 包安装和已注册为当前全局 CLI 的仓库链接均支持升级。仓库链接升级后，`adp` 会切换到已发布的 npm 包，原仓库文件和账号配置保留。
 - 仅直接运行源码、未注册为当前 npm 全局 CLI 的版本不执行全局升级，避免更新到另一份安装。按提示完成全局安装后再更新。
 - 需要指定已发布版本时，使用 `adp update --version VERSION`；不能指定低于当前版本的版本。
@@ -247,8 +243,7 @@ adp parse cancel TASK_ID --json
 - **找不到 `adp`**：重新打开终端，并确认 npm 的全局命令目录已加入 `PATH`。可用 `npm prefix -g` 查看安装前缀；Windows 的命令通常在此前缀下，macOS / Linux 通常在其 `bin` 子目录下。
 - **PowerShell 提示脚本执行受限**：可将安装命令中的 `npm` 换成 `npm.cmd`，将 `adp` 换成 `adp.cmd`。
 - **提示 `PYTHON_UNAVAILABLE`**：若所安装的 CLI 提示此错误，按提示准备 Python 3.10+ 并加入 `PATH`，或用 `ADP_PYTHON` 指定 Python 可执行文件的完整路径；变量值只写可执行文件路径，不带启动参数。
-- **提示不认识 `skills` 或 `apps`**：先运行 `adp version` 和 `adp --help`，再用上面的正式 npm 命令升级。最新版仍不支持时，需要发布兼容版本；不要把 CLI 版本差异当成账号权限或服务不可用。
-- **正式 npm 包提示不支持当前系统或缺少可执行程序**：当前正式版支持 Windows、macOS、Linux 的 x64 / arm64；安装时不要省略 npm 可选依赖。
+- **提示不认识 `skills` 或 `apps`**：先运行 `adp version`。如果安装后仍显示旧版本，在 Windows 上用 `where.exe adp`，在 macOS 或 Linux 上用 `command -v adp` 查看终端实际调用的路径。
 
 ## 💬 支持与联系我们
 

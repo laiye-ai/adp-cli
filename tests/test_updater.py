@@ -16,7 +16,7 @@ from adp_cli import updater
 from adp_cli.client import ApiError
 
 
-PACKAGE_NAME = "@laiye-adp/agentic-doc-parse-and-extract-cli"
+PACKAGE_NAME = "@laiye-adp/cli"
 
 
 class Registry:

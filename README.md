@@ -100,17 +100,15 @@ An agent only needs the standalone `SKILL.md` and access to an installed CLI. It
 
 ### 1. Install the CLI
 
-> **Version availability.** The npm `latest` release is `1.11.0`. This repository contains `2.0.0-beta.1`, which has not been published to npm. The v2 examples below use `adp skills`, `adp apps`, and options that are unavailable in the stable release. To use this skill with a registry installation, you need a published CLI version that includes those commands.
-
-With Node.js and npm installed, run the following to install the stable package:
+Install Node.js 20 or later and Python 3.10 or later. Then install Laiye ADP CLI 2.0.0 using npm.
 
 ```sh
-npm install -g @laiye-adp/agentic-doc-parse-and-extract-cli
+npm install -g @laiye-adp/cli@2.0.0
 adp version
 adp --help
 ```
 
-If you already use the v2 preview, use its built-in updater to keep a newer preview from being overwritten by an older stable release.
+The version command should print `adp 2.0.0`.
 
 On v2, `adp skills` works without an API key. Its first output line gives the absolute path to the bundled guide. Open the `README.md` in that directory in the same environment where you run the CLI, then follow the references for your task.
 
@@ -124,7 +122,7 @@ adp version
 
 `--check` reports available updates. Running `adp update` installs a newer release if one is available. The updater preserves your account settings, works without an API key, and skips downgrades.
 
-- Stable versions check the `latest` channel. Beta versions check both `beta` and `latest` and select the newer version. For example, `2.0.0-beta.1` can upgrade to stable `2.0.0`. After that, it follows the stable channel.
+- Version `2.0.0` checks the `latest` channel for stable updates.
 - The updater supports global npm installations and repository checkouts linked as the active global CLI. Updating a linked checkout switches the global `adp` command to the published package and preserves the checkout.
 - A checkout run directly must be registered as the active global CLI before the updater can replace that installation. Follow the installation instructions printed by the command.
 - To request a specific published version, run `adp update --version VERSION`. The requested version must be at least as recent as the installed one.
@@ -248,8 +246,7 @@ For more commands and regional preset keys, run `adp skills`. Use `adp skills sh
 | The terminal cannot find `adp` | Reopen the terminal and ensure npm’s global command directory is on `PATH`. Run `npm prefix -g` to find the prefix. On Windows, commands usually live in that directory. On macOS and Linux, check its `bin` subdirectory. |
 | PowerShell blocks script execution | Use `npm.cmd` in place of `npm` and `adp.cmd` in place of `adp`. |
 | The CLI reports `PYTHON_UNAVAILABLE` | Install Python 3.10 or later and add it to `PATH`, or set `ADP_PYTHON` to the full executable path without arguments. |
-| The CLI does not recognize `skills` or `apps` | Check `adp version` and `adp --help`, then check the release note above. A compatible CLI release is required for these commands. |
-| The stable npm package reports an unsupported system or a missing executable | The stable release supports Windows, macOS, and Linux on x64 and arm64. Enable npm optional dependencies when installing. |
+| The CLI does not recognize `skills` or `apps` | Run `adp version`. If it shows an older CLI after installation, use `where.exe adp` on Windows or `command -v adp` on macOS or Linux to check which installation your terminal is using. |
 
 ## Support and contact
 

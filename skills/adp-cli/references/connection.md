@@ -30,7 +30,7 @@ Do not infer account region from the user's language. Connection checks and bala
 
 Use `adp update --check` to inspect available updates without installing them. Run `adp update` to install a newer published version, then `adp version` to confirm the result. No newer version means the current installation is retained; an older registry version never causes a downgrade.
 
-Stable builds check `latest`. Prerelease builds compare `beta` and `latest` and select an update by version order. A release such as `2.0.0` can replace `2.0.0-beta.1`, while `1.11.0` cannot. After moving to a stable build, future checks use the stable channel.
+Stable builds, including `2.0.0`, check `latest`. Prerelease builds compare `beta` and `latest` and select an update by version order. After moving to a stable build, future checks use the stable channel.
 
 Updates support both global npm packages and source links registered as the current npm global CLI. Updating a source link switches the global command to the published npm package and preserves the original source directory and saved account configuration. A source checkout run directly without that global registration does not update another installed copy; follow the CLI's installation guidance instead.
 
