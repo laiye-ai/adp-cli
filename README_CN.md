@@ -252,7 +252,7 @@ adp parse cancel TASK_ID --json
 ## 💬 支持与联系我们
 
 - 📖 **产品操作手册**：[ADP 公有云操作手册](https://laiye-tech.feishu.cn/wiki/UDYIwG42pisBbFkJI39ctpeKnWh)
-- 🔌 **API 接入文档**：[Open API 使用指南](https://laiye-tech.feishu.cn/wiki/PO9Jw4cH3iV2ThkMPW2c539pnkc)
+- 🔌 **API 接入文档**：[Open API 使用指南](https://adp-doc.laiye.com/)
 - ✉️ **联系邮箱**：[global_product@laiye.com](mailto:global_product@laiye.com)
 - 🌐 **公司官网**：[来也科技](https://laiye.com/)
 - 🚀 **产品入口**：[国内版 ADP](https://adp.laiye.com/?utm_source=github) · [海外版 ADP](https://adp-global.laiye.com/?utm_source=github)

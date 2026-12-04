@@ -255,7 +255,7 @@ Push a version tag such as `v2.0.1` or `2.0.1` to publish that version of `@laiy
 ## Support and contact
 
 - [ADP public cloud user manual](https://laiye-tech.feishu.cn/wiki/UDYIwG42pisBbFkJI39ctpeKnWh)
-- [Open API integration guide](https://laiye-tech.feishu.cn/wiki/PO9Jw4cH3iV2ThkMPW2c539pnkc)
+- [Open API integration guide](https://adp-doc.laiye.com/)
 - [Contact the product team](mailto:global_product@laiye.com)
 - [Laiye website](https://laiye.com/)
 - [ADP China](https://adp.laiye.com/?utm_source=github) · [ADP Global](https://adp-global.laiye.com/?utm_source=github)
